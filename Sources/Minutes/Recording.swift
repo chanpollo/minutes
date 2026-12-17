@@ -31,6 +31,11 @@ final class Recording {
         set { (microphone as? MicCapture)?.muted = newValue }
     }
 
+    var onMicrophoneFailure: ((Error) -> Void)? {
+        get { (microphone as? MicCapture)?.onFailure }
+        set { (microphone as? MicCapture)?.onFailure = newValue }
+    }
+
     var micURL: URL { folder.appendingPathComponent("me.wav") }
     var systemURL: URL { folder.appendingPathComponent("others.wav") }
     var screenURL: URL { folder.appendingPathComponent("screen.mov") }
@@ -282,150 +287,85 @@ protocol TrackCapture: AnyObject {
 
 final class MicCapture: TrackCapture {
     let meter = LevelMeter()
-    private let engine = AVAudioEngine()
+    var onFailure: ((Error) -> Void)?
+    private let input: MicrophoneInput
+    private let notifications: NotificationCenter
+    private let queue = DispatchQueue(label: "minutes.microphone")
     private var writer: TrackWriter?
     private var configObserver: NSObjectProtocol?
-    private var outputWatch: OutputWatch?
+    private var restart: DispatchWorkItem?
+    private var generation = 0
     private let muteLock = NSLock()
     private var isMuted = false
 
-    /// Buffers are dropped while on; the writer pads the gap with silence from host time, so the track stays aligned.
+    init(input: MicrophoneInput = RawMicrophoneInput(), notifications: NotificationCenter = .default) {
+        self.input = input
+        self.notifications = notifications
+    }
+
     var muted: Bool {
         get { muteLock.withLock { isMuted } }
         set { muteLock.withLock { isMuted = newValue } }
     }
 
     func start(writingTo url: URL, origin: UInt64) throws {
-        writer = try TrackWriter(url: url, origin: origin, meter: meter)
-        try startEngine()
-        // Switching headsets stops the engine; pick up the new input and keep going.
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            try? self?.startEngine()
-        }
-        outputWatch = OutputWatch { [weak self] in
-            guard let self, self.writer != nil, OutputWatch.speakers() != self.engine.inputNode.isVoiceProcessingEnabled else { return }
-            try? self.startEngine()
+        try queue.sync {
+            stopLocked()
+            writer = try TrackWriter(url: url, origin: origin, meter: meter)
+            do { try startEngine() }
+            catch { stopLocked(); throw error }
         }
     }
 
     private func startEngine() throws {
         guard let writer else { return }
-        engine.stop()
-        let input = engine.inputNode
-        input.removeTap(onBus: 0)
-        // On loudspeakers the raw mic records the call a second time; voice processing cancels it. It also ducks
-        // every other app and changes the sound of the call, so headphones get the raw mic. If it cannot be switched
-        // on, the raw mic is still better than nothing.
-        let speakers = OutputWatch.speakers()
-        if input.isVoiceProcessingEnabled != speakers, (try? input.setVoiceProcessingEnabled(speakers)) != nil, speakers {
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        removeObserver()
+        try input.start { [weak self] buffer, when in
+            guard self?.muted == false else { return }
+            writer.write(buffer, hostTime: when.isHostTimeValid ? when.hostTime : nil)
         }
-        let processed = input.isVoiceProcessingEnabled
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else {
-            throw NSError(domain: "Minutes", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone available or microphone access denied"])
+        configObserver = notifications.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: input.notificationObject, queue: nil
+        ) { [weak self] _ in
+            self?.queue.async { [weak self] in self?.scheduleRestart() }
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, when in
-            if self?.muted == true { return }
-            writer.write(processed ? Self.firstChannel(buffer) : buffer, hostTime: when.isHostTimeValid ? when.hostTime : nil)
-        }
-        engine.prepare()
-        try engine.start()
     }
 
-    // Voice processing hands over the same cleaned signal on every channel (nine on a MacBook); keep one.
-    private static func firstChannel(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
-        guard buffer.format.channelCount > 1, !buffer.format.isInterleaved,
-              let mono = AVAudioFormat(
-                  commonFormat: buffer.format.commonFormat, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false),
-              let copy = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
-              let source = buffer.floatChannelData, let target = copy.floatChannelData
-        else { return buffer }
-        copy.frameLength = buffer.frameLength
-        target[0].update(from: source[0], count: Int(buffer.frameLength))
-        return copy
+    private func scheduleRestart() {
+        guard writer != nil else { return }
+        generation += 1
+        let expected = generation
+        restart?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.writer != nil, self.generation == expected else { return }
+            self.restart = nil
+            do { try self.startEngine() }
+            catch {
+                self.stopLocked()
+                let notify = self.onFailure
+                DispatchQueue.main.async { notify?(error) }
+            }
+        }
+        restart = work
+        queue.asyncAfter(deadline: .now() + 0.1, execute: work)
     }
 
-    func stop() {
-        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+    private func removeObserver() {
+        if let configObserver { notifications.removeObserver(configObserver) }
         configObserver = nil
-        outputWatch = nil
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+    }
+
+    func stop() { queue.sync { stopLocked() } }
+
+    private func stopLocked() {
+        generation += 1
+        restart?.cancel()
+        restart = nil
+        removeObserver()
+        input.stop()
         writer?.close()
         writer = nil
         meter.reset()
-    }
-}
-
-/// Whether the call is heard through loudspeakers, and a callback when the output device or its jack changes.
-final class OutputWatch {
-    private let onChange: () -> Void
-    private let queue = DispatchQueue.main
-    private var watched: [(AudioObjectID, AudioObjectPropertyAddress)] = []
-    private var listener: AudioObjectPropertyListenerBlock = { _, _ in }
-
-    init(onChange: @escaping () -> Void) {
-        self.onChange = onChange
-        listener = { [weak self] _, _ in
-            self?.rewatch()
-            self?.onChange()
-        }
-        rewatch()
-    }
-
-    deinit { unwatch() }
-
-    /// MacBook, display and AirPlay speakers; headphones on the jack, Bluetooth, USB headsets and virtual devices are not.
-    static func speakers() -> Bool {
-        guard let device = try? CA.get(CA.system, kAudioHardwarePropertyDefaultOutputDevice, initial: AudioObjectID(0)),
-              device != kAudioObjectUnknown,
-              let transport = try? CA.get(device, kAudioDevicePropertyTransportType, initial: UInt32(0))
-        else { return true }
-        switch transport {
-        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeAirPlay:
-            return true
-        case kAudioDeviceTransportTypeBuiltIn:
-            if let source = dataSource(device) { return source == fourCC("ispk") }
-            return !(CA.string(device, kAudioObjectPropertyName) ?? "").localizedCaseInsensitiveContains("headphone")
-        default:
-            return false
-        }
-    }
-
-    private static func dataSource(_ device: AudioObjectID) -> UInt32? {
-        var address = sourceAddress
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
-    }
-
-    private static let sourceAddress = AudioObjectPropertyAddress(
-        mSelector: kAudioDevicePropertyDataSource, mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
-
-    private static func fourCC(_ code: String) -> UInt32 { code.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
-
-    private func rewatch() {
-        unwatch()
-        var targets = [(CA.system, CA.address(kAudioHardwarePropertyDefaultOutputDevice))]
-        if let device = try? CA.get(CA.system, kAudioHardwarePropertyDefaultOutputDevice, initial: AudioObjectID(0)),
-           device != kAudioObjectUnknown {
-            targets.append((device, Self.sourceAddress))
-        }
-        for (object, address) in targets {
-            var address = address
-            if AudioObjectAddPropertyListenerBlock(object, &address, queue, listener) == noErr { watched.append((object, address)) }
-        }
-    }
-
-    private func unwatch() {
-        for (object, address) in watched {
-            var address = address
-            AudioObjectRemovePropertyListenerBlock(object, &address, queue, listener)
-        }
-        watched = []
     }
 }
 

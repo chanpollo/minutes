@@ -305,6 +305,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let recording = try Recording(
                 appName: app, bundleID: bundleID, title: title, attendees: event?.attendees, autoStop: autoStop,
                 mode: mode, note: note)
+            recording.onMicrophoneFailure = { [weak self, weak recording] error in
+                guard let self, let recording, self.recording === recording else { return }
+                self.stop(byHand: true)
+                self.showAlert("Recording stopped: microphone unavailable. Captured audio is saved.", error)
+            }
             started = recording
             if Settings.confidentialExternal, external {
                 try Workspace.updateMeta(recording.folder) { $0.confidential = true }

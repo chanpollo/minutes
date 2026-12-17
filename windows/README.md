@@ -1,10 +1,10 @@
 # Minutes for Windows
 
-.NET 8 / WinUI 3 port of macOS 0.7.0. Windows version: **1.1.0**. Full feature parity is not yet achieved. See [PARITY.md](docs/PARITY.md) for implemented and missing behavior, and [TESTING.md](docs/TESTING.md) before trying the unsigned app.
+.NET 8 / WinUI 3 port of macOS 0.7.0. Windows version: **1.1.1**. Full feature parity is not yet achieved. See [PARITY.md](docs/PARITY.md) for implemented and missing behavior, and [TESTING.md](docs/TESTING.md) before trying the unsigned app.
 
 ## Install the download
 
-Download [Minutes-win-Setup.exe](https://github.com/chanpollo/minutes/releases/download/v1.1.0/Minutes-win-Setup.exe) and run it. The installer includes the runtime; no SDK or Visual Studio is needed. For portable use, extract the entire [Minutes-win-Portable.zip](https://github.com/chanpollo/minutes/releases/download/v1.1.0/Minutes-win-Portable.zip) and keep all files together. Speech models download on first launch.
+Download [Minutes-win-Setup.exe](https://github.com/chanpollo/minutes/releases/download/v1.1.1/Minutes-win-Setup.exe) and run it. The installer includes the runtime; no SDK or Visual Studio is needed. For portable use, extract the entire [Minutes-win-Portable.zip](https://github.com/chanpollo/minutes/releases/download/v1.1.1/Minutes-win-Portable.zip) and keep all files together. Speech models download on first launch.
 
 Use **Check for Updates → Update & Restart** for subsequent stable releases. Users of 1.0.0 must install 1.1.0 manually once. See the [installation guide](../README.md#install) and [update operations guide](../docs/UPDATES.md). The Windows app remains unsigned and real-device validation is still required.
 

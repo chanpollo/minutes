@@ -2,6 +2,12 @@
 
 Newest first. One heading per build: `## <version> (<build>) — <date>`. build.sh copies this file into the app; About Minutes reads it.
 
+## 1.1.1 (22) — 2026-12-17
+- Record the raw microphone on Mac, including when using built-in speakers. Minutes no longer enables Apple's voice processing alongside Teams or changes that processing when output devices change.
+- Coalesce microphone configuration changes and cancel pending restarts when recording stops. If microphone recovery fails, stop recording, preserve captured audio and show an error instead of continuing silently.
+- Raw microphone recordings can contain more speaker echo; the existing transcript cleanup remains in place. Real Teams call verification remains a manual acceptance check.
+- Windows packages are rebuilt as 1.1.1 for the shared update feed; Windows audio behavior is unchanged.
+
 ## 1.1.0 (21) — 2026-11-17
 - Check for Updates on macOS downloads and installs signed updates through Sparkle, then restarts Minutes. Installation waits for recording, transcription, summaries and audio briefings to finish.
 - Windows adds Check for Updates and Update & Restart through Velopack, plus a Setup installer. Update actions wait until recording and processing are idle.
