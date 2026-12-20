@@ -1,27 +1,33 @@
 import AppKit
 import SwiftUI
 
-/// Under "Summarised by Claude…": Listen, then the making strip, then the briefing's own player and its text.
-struct BriefingRow: View {
+/// Listen sits next to the summary actions. The player gets its own line.
+struct BriefingRow<Caption: View>: View {
     @ObservedObject var center = BriefingCenter.shared
     let item: MeetingItem
-    let hasSummary: Bool
+    let compact: Bool
+    @ViewBuilder let caption: () -> Caption
     @State private var showText = false
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private var reduced: Bool { Motion.reduced(systemReduceMotion) }
 
     var body: some View {
-        let state = center.state(of: item, hasSummary: hasSummary)
-        Group {
+        let state = center.state(of: item, hasSummary: true)
+        VStack(alignment: .leading, spacing: 10) {
             switch state {
             case .hidden:
-                EmptyView()
+                caption()
             case .none:
-                listen
+                HStack(spacing: 8) {
+                    caption()
+                    listen
+                }
             case .making(let phase):
+                caption()
                 making(phase)
             case .ready(let info, let stale):
+                caption()
                 player(info, stale: stale)
             }
         }
@@ -46,9 +52,15 @@ struct BriefingRow: View {
         Button {
             center.listen(item.id)
         } label: {
-            Label("Listen", systemImage: "speaker.wave.2")
+            if compact {
+                Image(systemName: "speaker.wave.2")
+            } else {
+                Label("Listen", systemImage: "speaker.wave.2")
+            }
         }
-        .controlSize(.regular)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Listen")
         .disabled(center.recording)
         .help(center.recording ? "Not while recording" : "Make a spoken briefing of this summary on this Mac and play it")
     }
@@ -65,7 +77,8 @@ struct BriefingRow: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 BriefingBar(value: value)
-                    .frame(width: 160, height: 4)
+                    .frame(maxWidth: 160)
+                    .frame(height: 4)
             }
             Spacer(minLength: 0)
             Button("Cancel") { center.cancel(item.id) }
@@ -101,7 +114,7 @@ struct BriefingRow: View {
                 .disabled(center.recording && !playing)
                 .help(center.recording ? "Not while recording" : playing ? "Pause" : "Play")
                 .accessibilityLabel(playing ? "Pause briefing" : "Play briefing")
-                Text("Briefing").fontWeight(.semibold)
+                if !compact { Text("Briefing").fontWeight(.semibold) }
                 Text(BriefingCenter.clock(time))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

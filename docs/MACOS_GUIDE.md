@@ -22,7 +22,12 @@ A meeting marked **confidential** is not sent for summary and not synced; markin
 
 ## Notes window
 
-**Open Minutes** (⌘O in the menu, or the Dock icon) shows the meetings in the workspace. The window opens at 1440 × 860 pt and can be made as small as 960 × 560. **Record Screen** (or **Record Voice**, after the default mode) at the top right starts a recording, the chevron beside it offers both modes, and it turns into **Stop** while one runs; **Hide Notes** to its left (⌥⌘0, also in the View menu) hides the right column so the page takes the full width, and **Show Notes** brings it back. The column is 300 pt wide; drag its left edge to make it 260 to 420 pt. Both are remembered.
+**Open Minutes** (⌘O or the Dock icon) shows your library, the selected meeting and a full-height panel for notes and comments. The window opens at 1440 × 860 pt and can shrink to 960 × 560 pt.
+
+- **Library** groups meetings by day. Click **New Note** at the top or press ⌘N to start writing. **View › Hide Sidebar** (⌃⌘S) gives the page more space. Press ⌘F to reopen the sidebar and search.
+- **Notes and comments** stay beside the meeting as you scroll. Use **View › Hide Notes** (⌥⌘0) to toggle the right panel. Drag its left edge to set a width between 260 and 420 pt. Minutes remembers both panels’ visibility and restores the preferred width as space permits.
+- **[Reading](images/notes-reading.png)** (⇧⌘R) opens a finished meeting or note in full screen and temporarily hides both panels. Summary and Transcript use larger text across the screen. Switch tabs or play the recording while you read. Click **Exit Reading** or press Esc to restore the previous layout. If Minutes was already full screen, it stays full screen.
+- **Record Screen** or **Record Voice** at the top right starts a recording. The arrow beside it offers both modes. During recording the button changes to **Stop**.
 
 The sidebar searches titles, transcripts, notes and comments. **Groups** filters the list: **All meetings** or one group, with counts. **+** adds a group with its name ready to type: Return keeps it, Esc removes it again. Double-click a group, or right-click › **Rename…**, to rename it in place; **Delete Group** keeps its meetings, without a group. Drag a meeting onto a group to move it there, or onto **All meetings** to take it out of its group; drag groups to change their order (**All meetings** stays first). Drags stay inside the window: dropping a meeting on Finder or another app does nothing. Below are the meetings by day, with the length and app, or what is happening now ("Recording · Screen · 1:16", "Transcribing · 40%", "Waiting to transcribe"). A recording started while another meeting is transcribed is listed beside it, and meetings waiting for the transcriber are listed in the order they will be done, each with its own state. Right-click a meeting for **Pin**, **Archive**, **Move to Group**, **Show in Finder** and **Delete Meeting…** (moves the folder to the Trash).
 
@@ -36,13 +41,14 @@ Swipe a meeting with two fingers on the trackpad, as in a chat app:
 
 Pinning and archiving only change `meta.json`; nothing is synced for them.
 
-Each meeting is a page:
+### Meeting page
 
-- **Title:** click it to edit. Renaming also renames the folder.
-- **Header:** date, time, length and app; the group menu; **Show in Finder**; **Export** (one Markdown file with the summary, notes and transcript); the invitees when they came from the calendar.
-- **Don't send for summary (confidential):** see above. A confidential page offers **Summarise anyway**, which clears the mark.
-- **Summary:** shows `summary.md`, the model and time, and **Re-run with…** the models of every provider found on this Mac (Claude Code, Codex, Ollama, Gemini through agy), so one meeting can be summarised by each in turn. Action items are a table; the time button plays that moment. With **Pictures from the video** on, the summary can show a few frames from `meeting.mp4` under the points they illustrate; a picture's time plays from there and a click shows it larger. The pictures stay after the video is cleaned up.
-- **Audio briefing:** **Listen** under the summary; see [Audio briefing](#audio-briefing).
+- **Title** shows up to two lines. Hover for the full title or click to edit it after transcription. Press Return to save or Esc to cancel. Switching meetings also saves an edit. Renaming a meeting renames its folder.
+- Above the title, use the folder menu to move the meeting to a group. Click **Me** or the invitee count to see the calendar list and any other meetings at that time. **Finder** reveals the folder. **Export** saves the summary, notes and transcript in one Markdown file.
+- **Confidential** excludes the meeting from summaries and sync. **Summarise anyway** clears the mark.
+- On a narrow page, the transcript puts each speaker and timestamp above the text. Action items show the owner and due date below the task.
+- **Summary** shows `summary.md`, the model and the time. Use **Re-run with…** to choose another available model. Click an action item’s timestamp to play that moment. When **Pictures from the video** is on, click a frame to enlarge it or its timestamp to play from there. The frames remain after video cleanup.
+- **Listen** beside the summary controls makes and plays an [audio briefing](#audio-briefing). In a narrow window, use the speaker button.
 - **Transcript:** click a line to play from that moment. Right-click a turn and choose **Rename Speaker…** to put a name in place of a label such as "Speaker 2" in every turn. Me and Others name a track, not a person: they cannot be renamed, and no speaker can be renamed to one of them.
 - **Comments:** select text in the summary or transcript and press **Comment** (or **Edit › Add Comment**, ⌘⇧K). Each comment is a thread, as on a shared artifact: click it and **Reply…** opens under it. **Send to Claude** (⌘↩), or @claude anywhere in the text, has Claude read the whole thread and the record, change what it asks for wherever it appears (a misheard name noted on the transcript is fixed in the summary too) and answer in the thread; **Comment** or **Reply** (⇧⌘↩) only posts. Claude resolves the thread itself when it made the change, and leaves it open after answering a question or asking one back. Each of Claude's changes has an **Undo**, newest first, while nothing else has changed the text. **✓** at the top right resolves a thread yourself; resolved threads lose their highlight and sit under **Resolved** at the foot of the column with who resolved them, and **Reopen** brings one back. Your comments and replies can be edited and deleted. Claude is not asked when summaries are off or the meeting is confidential. When a re-run or a renamed speaker removes the passage, its comment is listed under "Comments on earlier text". Export includes them.
 - **Notes:** the second tab of the right column, and the only one while the meeting is recorded or transcribed, so notes can be taken during the call; saved to `notes.md` a second after you stop typing. A meeting with notes and no comments opens on Notes. See below.
@@ -69,13 +75,16 @@ Pictures of your own: paste one (a screenshot, a copied image), drag files in fr
 
 ### Audio briefing
 
-A spoken, secretary-style summary of a meeting, a minute or two long, in the summary's language. **Listen** under the summary makes it and plays it: "Writing the script…" while Claude writes the script from `summary.md`, then "Making the audio · 40%" while the voice is made on this Mac, with **Cancel** for both. The player under it has play and pause, the position, 1×, 1.25× or 1.5×, **Show text** (the script, with the sentence being spoken lit; a click plays from it) and **Make Again**. A summary re-run after the briefing was made marks it **Out of date**, with **Make Again**; Make Again asks Claude again only when `summary.md` changed, otherwise it only speaks the script again. With **After every summary**, the briefing is made after each summary without playing. A confidential meeting, or any meeting with summaries Off, gets a script written on the Mac from `summary.md` without Claude. Listen and the voice preview are off while recording, and a briefing playing pauses when a recording starts; the briefing, the meeting player and the preview pause each other. Setting Audio briefing to Off pauses the briefing and cancels any being made.
+A spoken, secretary-style summary of a meeting, a minute or two long, in the summary's language. Choose **Listen** to make and play it. Minutes shows "Writing the script…" while Claude writes the script from `summary.md`, then "Making the audio · 40%" while the voice is made on this Mac, with **Cancel** for both. The player under it has play and pause, the position, 1×, 1.25× or 1.5×, **Show text** (the script, with the sentence being spoken lit; a click plays from it) and **Make Again**. A summary re-run after the briefing was made marks it **Out of date**, with **Make Again**; Make Again asks Claude again only when `summary.md` changed, otherwise it only speaks the script again. With **After every summary**, the briefing is made after each summary without playing. A confidential meeting, or any meeting with summaries Off, gets a script written on the Mac from `summary.md` without Claude. Listen and the voice preview are off while recording, and a briefing playing pauses when a recording starts; the briefing, the meeting player and the preview pause each other. Setting Audio briefing to Off pauses the briefing and cancels any being made.
 
 ### Keys
 
 | Keys | Where | What |
 |---|---|---|
-| ⌘F | Window | Search the sidebar |
+| ⌘F | Window | Open the sidebar and focus search |
+| ⌃⌘S | View menu | Hide or show the sidebar |
+| ⇧⌘R | View menu | Enter or exit Reading |
+| Esc | Reading | Return to the previous layout |
 | ↑ ↓ | Sidebar | Previous or next meeting |
 | ⇧⌘P | Meeting menu | Pin or Unpin |
 | ⌃⌘A | Meeting menu | Archive or Unarchive |

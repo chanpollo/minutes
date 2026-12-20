@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var readingMode = false
+}
+
 extension Font {
     /// Summary and transcript text; 13 pt sets Thai too small for long reading.
     static let reading = Font.system(size: 14)
@@ -23,6 +27,7 @@ private func inline(_ text: String) -> AttributedString {
 struct SummaryTab: View {
     @ObservedObject var store: NotesStore
     let page: MeetingPage
+    let compact: Bool
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     var body: some View {
@@ -31,11 +36,10 @@ struct SummaryTab: View {
         VStack(alignment: .leading, spacing: 18) {
             if busy { progress }
             if let blocks = page.summary {
-                VStack(alignment: .leading, spacing: 10) {
+                BriefingRow(item: page.item, compact: compact) {
                     caption(meta, busy: busy)
-                    BriefingRow(item: page.item, hasSummary: true)
                 }
-                SummaryView(blocks: blocks, comments: store.comments, seek: page.media == .none ? nil : { time in
+                SummaryView(blocks: blocks, compact: compact, comments: store.comments, seek: page.media == .none ? nil : { time in
                     Motion.animate(Motion.fade) { store.tab = .transcript }
                     store.player.seek(to: time, play: true)
                 }, pictures: pictures)
@@ -43,12 +47,11 @@ struct SummaryTab: View {
                 empty(meta)
             }
         }
-        .frame(maxWidth: 760, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var pictures: PictureActions {
-        let video: Bool = { if case .video = page.media { return true } else { return false } }()
-        return PictureActions(folder: page.item.folder, canPlay: video,
+        PictureActions(folder: page.item.folder, canPlay: page.hasVideo,
                               play: { [player = store.player] in player.seek(to: $0, play: true) }, open: store.open)
     }
 
@@ -111,8 +114,8 @@ struct SummaryTab: View {
         let confidential = meta.confidential ?? false
         let text = Text("Summarised by \(model)\(when)")
             .foregroundStyle(.secondary)
-            .fixedSize(horizontal: true, vertical: false)
-        let menu = Menu("Re-run with…") {
+            .fixedSize(horizontal: false, vertical: true)
+        let menu = Menu(compact ? "Re-run…" : "Re-run with…") {
             ForEach(SummaryModel.everywhere, id: \.0) { provider, models in
                 Section(provider.name) {
                     ForEach(models, id: \.self) { model in
@@ -125,17 +128,19 @@ struct SummaryTab: View {
         .fixedSize()
         .disabled(busy || confidential || Settings.summaryProvider == .off || !page.transcript.hasLines)
         .help(confidential ? "This meeting is marked confidential" : "Summarise again, replacing this summary")
-        // In a narrow page the button goes under the sentence rather than splitting it.
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { text; menu }
-            VStack(alignment: .leading, spacing: 6) { text; menu }
+        return HStack(spacing: 10) {
+            text
+            Spacer(minLength: 0)
+            menu
         }
         .font(.system(size: 12))
     }
 }
 
 private struct SummaryView: View {
+    @Environment(\.readingMode) private var reading
     let blocks: [SummaryBlock]
+    let compact: Bool
     @ObservedObject var comments: CommentsModel
     let seek: ((TimeInterval) -> Void)?
     let pictures: PictureActions
@@ -155,11 +160,11 @@ private struct SummaryView: View {
                             Text("•").foregroundStyle(.secondary)
                             self.text(text, style: .summary, index: index, key: SummaryText.key(block))
                         }
-                        .font(.reading)
+                        .font(reading ? .system(size: 17) : .reading)
                         .padding(.leading, 6 + CGFloat(level) * 16)
                     case .table(let header, let rows):
                         if let items = ActionItem.parse(header: header, rows: rows) {
-                            ActionItemsTable(header: header, items: items, seek: seek)
+                            ActionItemsTable(header: header, items: items, compact: compact, seek: seek)
                         } else {
                             TableCard(header: header, rows: rows)
                         }
@@ -185,7 +190,7 @@ private struct SummaryView: View {
     }
 
     private func text(_ markdown: String, style: InlineText.Style, index: Int, key: String?) -> some View {
-        SelectableText(text: InlineText.attributed(markdown, style: style), style: style,
+        SelectableText(text: InlineText.attributed(markdown, style: style, reading: reading), style: style,
                        unit: CommentUnit(target: .summary, index: index),
                        marks: comments.highlights(.summary, unit: index), model: comments, widthKey: key)
     }
@@ -209,7 +214,7 @@ private struct SummaryView: View {
         case (.heading, _): return 6
         case (_, .picture): return 8
         case (.picture, _): return 14
-        case (.bullet, .bullet): return 2
+        case (.bullet, .bullet): return reading ? 6 : 2
         default: return 10
         }
     }
@@ -263,11 +268,54 @@ struct ActionItem: Equatable {
 }
 
 private struct ActionItemsTable: View {
+    @Environment(\.readingMode) private var reading
     let header: [String]
     let items: [ActionItem]
+    let compact: Bool
     let seek: ((TimeInterval) -> Void)?
 
     var body: some View {
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                        if index > 0 { Divider() }
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(inline(item.task)).fontWeight(.medium)
+                                let owner = Label(item.owner, systemImage: "person")
+                                    .accessibilityLabel("\(header[1]) \(item.owner)")
+                                let due = Label(item.due ?? "–", systemImage: "calendar")
+                                    .accessibilityLabel("\(header[2]) \(item.due ?? "–")")
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 14) {
+                                        owner
+                                        due
+                                    }.fixedSize()
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        owner
+                                        due
+                                    }
+                                }
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            time(item.time)
+                        }
+                        .cell(vertical: 12)
+                    }
+                }
+            } else {
+                table
+            }
+        }
+        .font(.system(size: reading ? 16 : 13))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+    }
+
+    private var table: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 0, verticalSpacing: 0) {
             GridRow {
                 ForEach(0..<3, id: \.self) { column in
@@ -291,11 +339,11 @@ private struct ActionItemsTable: View {
                         .cell()
                     Text(item.owner)
                         .foregroundStyle(item.ownerUnknown ? .secondary : .primary)
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                         .cell()
                     Text(item.due ?? "–")
                         .foregroundStyle(item.due == nil ? .secondary : .primary)
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                         .cell()
                     time(item.time)
                         .gridColumnAlignment(.trailing)
@@ -303,8 +351,6 @@ private struct ActionItemsTable: View {
                 }
             }
         }
-        .font(.system(size: 13))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
     }
 
     @ViewBuilder private func time(_ time: TimeInterval?) -> some View {
@@ -345,6 +391,7 @@ private extension View {
 }
 
 private struct TableCard: View {
+    @Environment(\.readingMode) private var reading
     let header: [String]
     let rows: [[String]]
 
@@ -366,7 +413,7 @@ private struct TableCard: View {
                 }
             }
         }
-        .font(.system(size: 13))
+        .font(.system(size: reading ? 16 : 13))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
     }
@@ -378,13 +425,14 @@ struct TranscriptTab: View {
     @ObservedObject var player: MediaPlayer
     let comments: CommentsModel
     let transcript: MeetingPage.Transcript
+    let compact: Bool
     let seek: (TimeInterval) -> Void
     let rename: (_ speaker: String, _ name: String) -> Void
 
     var body: some View {
         switch transcript {
         case .lines(let lines):
-            TranscriptList(player: player, comments: comments, lines: lines, seek: seek) { speaker in
+            TranscriptList(player: player, comments: comments, lines: lines, compact: compact, seek: seek) { speaker in
                 Ask.text("Rename \(speaker)", value: speaker, button: "Rename") { rename(speaker, $0) }
             }
         case .noSpeech:
@@ -405,6 +453,7 @@ private struct TranscriptList: View {
     @ObservedObject var player: MediaPlayer
     @ObservedObject var comments: CommentsModel
     let lines: [TranscriptLine]
+    let compact: Bool
     let seek: (TimeInterval) -> Void
     let askName: (String) -> Void
     @State private var hovered: Int?
@@ -412,7 +461,7 @@ private struct TranscriptList: View {
     var body: some View {
         let started = player.player != nil && (player.isPlaying || player.time > 0)
         let current = started ? lines.last(where: { $0.time <= player.time + 0.25 })?.id : nil
-        let speakerWidth = Self.speakerWidth(lines)
+        let speakerWidth = compact ? nil : Self.speakerWidth(lines)
         LazyVStack(alignment: .leading, spacing: 2) {
             ForEach(lines) { line in
                 TranscriptRow(line: line, speakerWidth: speakerWidth, current: line.id == current, hovered: line.id == hovered,
@@ -435,7 +484,7 @@ private struct TranscriptList: View {
                     }
             }
         }
-        .frame(maxWidth: 760, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         // Row highlights reach past the text column so the text itself lines up with the header.
         .padding(.horizontal, -10)
     }
@@ -449,8 +498,9 @@ private struct TranscriptList: View {
 }
 
 private struct TranscriptRow: View {
+    @Environment(\.readingMode) private var reading
     let line: TranscriptLine
-    let speakerWidth: CGFloat
+    let speakerWidth: CGFloat?
     let current: Bool
     let hovered: Bool
     let comments: CommentsModel
@@ -459,18 +509,23 @@ private struct TranscriptRow: View {
 
     var body: some View {
         let clock = MeetingFormat.longClock(line.time)
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(clock)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 72, alignment: .leading)
-            Text(line.speaker)
-                .fontWeight(.semibold)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: speakerWidth, alignment: .leading)
+        let layout = speakerWidth == nil ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(clock)
+                    .monospacedDigit()
+                    .foregroundStyle(current ? Color.accentColor : .secondary)
+                    .frame(width: 64, alignment: .leading)
+                Text(line.speaker)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: speakerWidth, alignment: .leading)
+                    .help(line.speaker)
+            }
             SelectableText(
-                text: InlineText.attributed(line.text, style: .transcript), style: .transcript,
+                text: InlineText.attributed(line.text, style: .transcript, reading: reading), style: .transcript,
                 unit: CommentUnit(target: .transcript, index: line.id),
                 marks: comments.highlights(.transcript, unit: line.id), model: comments,
                 onClick: { [time = line.time] in seek(time) },

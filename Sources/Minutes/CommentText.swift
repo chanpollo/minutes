@@ -47,18 +47,32 @@ enum CommentColors {
 enum InlineText {
     enum Style { case heading, summary, transcript }
 
+    private struct Face {
+        let font: NSFont
+        let height: CGFloat
+
+        init(_ size: CGFloat, weight: NSFont.Weight = .regular) {
+            font = .systemFont(ofSize: size, weight: weight)
+            height = NSLayoutManager().defaultLineHeight(for: font)
+        }
+    }
+
+    private static let body = Face(14), heading = Face(17, weight: .bold)
+    private static let readingBody = Face(17), readingHeading = Face(21, weight: .bold)
+
     // The page queue builds these too, to typeset them ahead.
     private static let cache = OSAllocatedUnfairLock(uncheckedState: [String: NSAttributedString]())
 
-    static func attributed(_ text: String, style: Style) -> NSAttributedString {
-        let key = "\(style)\u{1}\(text)"
+    static func attributed(_ text: String, style: Style, reading: Bool = false) -> NSAttributedString {
+        let key = "\(style)-\(reading)\u{1}\(text)"
         if let cached = cache.withLockUnchecked({ $0[key] }) { return cached }
-        let base = style == .heading ? NSFont.systemFont(ofSize: 14, weight: .semibold) : NSFont.systemFont(ofSize: 14)
+        let face = style == .heading ? (reading ? readingHeading : heading) : (reading ? readingBody : body)
+        let base = face.font
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing(style)
         // As SwiftUI's Text sets it: Thai falls back to a taller font, but lines keep the system font's height.
-        paragraph.minimumLineHeight = lineHeight
-        paragraph.maximumLineHeight = lineHeight
+        paragraph.minimumLineHeight = face.height
+        paragraph.maximumLineHeight = face.height
         let plain: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
         let result: NSAttributedString
         if style == .transcript {
@@ -69,7 +83,7 @@ enum InlineText {
                 var attributes = plain
                 var font = base
                 if let intent = run.inlinePresentationIntent {
-                    if intent.contains(.code) { font = .monospacedSystemFont(ofSize: 13, weight: .regular) }
+                    if intent.contains(.code) { font = .monospacedSystemFont(ofSize: reading ? 16 : 13, weight: .regular) }
                     if intent.contains(.stronglyEmphasized) { font = adding(.bold, to: font) }
                     if intent.contains(.emphasized) { font = adding(.italic, to: font) }
                     if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -95,8 +109,6 @@ enum InlineText {
         let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(trait))
         return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
     }
-
-    static let lineHeight = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 14))
 
     static func lineSpacing(_ style: Style) -> CGFloat {
         switch style {
@@ -381,7 +393,9 @@ final class CommentTextView: NSTextView {
 
     /// One rect per line the range covers, in view coordinates, without the spacing under the line.
     func lineRects(_ range: NSRange) -> [NSRect] {
-        guard let layout = layoutManager, let container = textContainer, NSMaxRange(range) <= (string as NSString).length else { return [] }
+        guard let layout = layoutManager, let container = textContainer,
+              range.length > 0, NSMaxRange(range) <= (string as NSString).length else { return [] }
+        let paragraph = source?.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
         let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         let text = string as NSString
         var pieces: [NSRange] = []
@@ -400,7 +414,7 @@ final class CommentTextView: NSTextView {
             layout.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
                 var r = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
                 // Every line but the last carries the line spacing under it.
-                if r.height > InlineText.lineHeight + 2 { r.size.height = max(r.height - self.spacing, 1) }
+                if let paragraph, r.height > paragraph.maximumLineHeight + 2 { r.size.height = max(r.height - self.spacing, 1) }
                 rects.append(r)
             }
         }

@@ -38,13 +38,16 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> pendingSync = [];
     private readonly DispatcherTimer syncDebounce = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer maintenance = new() { Interval = TimeSpan.FromHours(6) };
+    private readonly DispatcherTimer reminderTimer = new() { Interval = TimeSpan.FromMinutes(15) };
+    private readonly UpdateReminder reminder = new();
+    private bool closed;
     public MainWindow()
     {
         InitializeComponent(); Title = "Minutes";
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 860));
         workspace = new(settings.WorkspacePath); summaries = new(AppSettings.Support, settings.FindTool);
         desktop = new(this, () => Activate(), () => { if (recorder.IsRecording) Stop_Click(this, new RoutedEventArgs()); else Record_Click(this, new RoutedEventArgs()); }, () => Stop_Click(this, new RoutedEventArgs()), () => NewNote_Click(this, new RoutedEventArgs()), () => Settings_Click(this, new RoutedEventArgs()), () => !recorder.IsRecording && jobs.CurrentCount == 1 && captureActions.CurrentCount == 1, mode => { if (recorder.IsRecording) return; settings.RecordMode = mode; promptedMode = mode; settings.Save(); RecordButton.Label = mode == "screen" ? "Record Screen" : "Record Voice"; Record_Click(this, new()); });
-        Closed += (_, _) => { desktop.Dispose(); recorder.Dispose(); summaries.Dispose(); googleHttp.Dispose(); maintenance.Stop(); micPoll.Stop(); syncDebounce.Stop(); Player.MediaPlayer?.Dispose(); };
+        Closed += (_, _) => { closed = true; reminderTimer.Stop(); desktop.Dispose(); recorder.Dispose(); summaries.Dispose(); googleHttp.Dispose(); maintenance.Stop(); micPoll.Stop(); syncDebounce.Stop(); Player.MediaPlayer?.Dispose(); };
         var newNoteKey = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.N, Modifiers = Windows.System.VirtualKeyModifiers.Control }; newNoteKey.Invoked += (_, e) => { NewNote_Click(this, new()); e.Handled = true; }; ((FrameworkElement)Content).KeyboardAccelerators.Add(newNoteKey);
         RecordButton.Label = settings.RecordMode == "screen" ? "Record Screen" : "Record Voice"; Refresh(); Status.Message = "Waiting for a meeting";
         syncDebounce.Tick += async (_, _) =>
@@ -55,6 +58,7 @@ public sealed partial class MainWindow : Window
             finally { jobs.Release(); }
         };
         ((FrameworkElement)Content).Loaded += async (_, _) => await StartupAsync();
+        reminderTimer.Tick += async (_, _) => await CheckForReminderAsync();
         maintenance.Tick += async (_, _) => await RunJob(async () => { await CleanupAsync(); await SyncAllAsync(); }, "Maintenance complete"); maintenance.Start(); micPoll.Tick += async (_, _) => await PollCallsAsync(); micPoll.Start();
     }
     private bool started;
@@ -91,6 +95,9 @@ public sealed partial class MainWindow : Window
                 await new TranscriptionService(settings).TranscribeAsync(m.Folder, new Progress<string>(s => Status.Message = s));
             await SyncAllAsync();
         }, "Waiting for a meeting");
+        if (closed) return;
+        reminderTimer.Start();
+        await CheckForReminderAsync();
     }
     private void Refresh()
     {
@@ -477,15 +484,36 @@ public sealed partial class MainWindow : Window
         finally { polling = false; }
     }
     private bool updating;
+    private bool BusyForUpdate => recorder.IsRecording || liveJobs.Count > 0 || polling || callDialog != null
+        || recordingTitleDialog != null || jobs.CurrentCount == 0 || captureActions.CurrentCount == 0;
+
+    private static Velopack.UpdateManager CreateUpdater() =>
+        new(new Velopack.Sources.GithubSource("https://github.com/chanpollo/minutes", null, false));
+
+    private Task CheckForReminderAsync() => reminder.CheckAsync(DateTimeOffset.UtcNow,
+        () => !closed && settings.CheckForUpdatesAutomatically && !updating && !BusyForUpdate,
+        async () =>
+        {
+            var updater = CreateUpdater();
+            if (!updater.IsInstalled) return null;
+            var update = await updater.CheckForUpdatesAsync();
+            return update?.TargetFullRelease.Version.ToString();
+        },
+        version =>
+        {
+            if (version != null) UpdateNotice.Title = $"Minutes {version} is available";
+            UpdateNotice.IsOpen = version != null;
+        });
+
     private async void Update_Click(object sender, RoutedEventArgs e)
     {
         if (updating) return;
-        if (recorder.IsRecording || liveJobs.Count > 0 || polling || callDialog != null || recordingTitleDialog != null
-            || jobs.CurrentCount == 0 || captureActions.CurrentCount == 0)
+        if (BusyForUpdate)
         {
             Status.Message = "Finish recording and processing before updating.";
             return;
         }
+        if (reminder.Checking) { Status.Message = "A background update check is already running."; return; }
         updating = true;
         micPoll.Stop(); maintenance.Stop(); syncDebounce.Stop();
         UpdateButton.IsEnabled = false;
@@ -495,10 +523,11 @@ public sealed partial class MainWindow : Window
             jobLock = await jobs.WaitAsync(0);
             captureLock = await captureActions.WaitAsync(0);
             if (!jobLock || !captureLock) throw new InvalidOperationException("Another task started. Try again when it finishes.");
-            var updater = new Velopack.UpdateManager(new Velopack.Sources.GithubSource("https://github.com/chanpollo/minutes", null, false));
+            var updater = CreateUpdater();
             if (!updater.IsInstalled) throw new InvalidOperationException("Install the new Minutes Setup release once to enable in-app updates.");
             Status.Message = "Checking for updates…";
             var update = await updater.CheckForUpdatesAsync();
+            UpdateNotice.IsOpen = false;
             if (update == null) { Status.Message = "Minutes is up to date."; return; }
             if (!await Confirm("Update Minutes?", $"Version {update.TargetFullRelease.Version} is available. Minutes will download the update, close and reopen. Your meeting files stay in your workspace.", "Update & Restart")) { Status.Message = "Update cancelled."; return; }
             ((FrameworkElement)Content).IsHitTestVisible = false;
@@ -547,6 +576,7 @@ public sealed partial class MainWindow : Window
         var calendarTitles = Toggle("Use calendar titles", settings.TitleFromCalendar);
         var external = Toggle("Mark external calendar meetings confidential", settings.ConfidentialExternal);
         var anyApp = Toggle("Ask to record any app using the microphone", settings.AskAnyApp);
+        var automaticUpdates = Toggle("Check for updates automatically", settings.CheckForUpdatesAutomatically);
         var mode = Choice("Default recording mode", ["screen", "voice"], settings.RecordMode);
         var quality = Choice("Video quality", ["smaller", "balanced", "best"], settings.VideoQuality);
         var speech = Choice("Spoken language", ["th", "en", "auto"], settings.SpeechLanguage);
@@ -573,7 +603,7 @@ public sealed partial class MainWindow : Window
         var uploadMedia = Toggle("Sync recording media", settings.DriveUploadMedia);
         var perGroup = Toggle("Keep a sync folder per group", settings.SyncFolderPerGroup);
         var startup = new CheckBox { Content = "Open at login", IsChecked = DesktopIntegration.IsStartupEnabled }; panel.Children.Add(startup);
-        var report = BuildInfo.Report(); var about = new TextBlock { Text = report + "\n\n" + string.Join("\n\n", Changelog.Parse(Read(AppContext.BaseDirectory, "CHANGELOG.md")).Select(r => $"{r.Version}{(r.Version == "1.0.0" ? " · Current version" : "")} · {r.DateText}\n" + string.Join("\n", r.Items.Select(i => "• " + i)))), TextWrapping = TextWrapping.Wrap }; panel.Children.Add(about);
+        var report = BuildInfo.Report(); var about = new TextBlock { Text = report + "\n\n" + string.Join("\n\n", Changelog.Parse(Read(AppContext.BaseDirectory, "CHANGELOG.md")).Select(r => $"{r.Version}{(r.Version == BuildInfo.Version ? " · Current version" : "")} · {r.DateText}\n" + string.Join("\n", r.Items.Select(i => "• " + i)))), TextWrapping = TextWrapping.Wrap }; panel.Children.Add(about);
         var copyReport = new Button { Content = "Copy bug report details" }; copyReport.Click += (_, _) => { var data = new Windows.ApplicationModel.DataTransfer.DataPackage(); data.SetText(report); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }; panel.Children.Add(copyReport);
         var dialog = new ContentDialog { Title = "Settings", Content = new ScrollViewer { Content = panel }, PrimaryButtonText = "Save", CloseButtonText = "Cancel", XamlRoot = Content.XamlRoot };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -581,6 +611,8 @@ public sealed partial class MainWindow : Window
         settings.ProviderModels[settings.SummaryProvider] = model.Text;
         if (!string.IsNullOrWhiteSpace(toolPath.Text)) settings.ToolPaths[settings.SummaryProvider] = toolPath.Text; else settings.ToolPaths.Remove(settings.SummaryProvider);
         settings.AutoSummarise = autoSummary.IsChecked == true; settings.SeparateSpeakers = separate.IsChecked == true; settings.TitleFromCalendar = calendarTitles.IsChecked == true; settings.ConfidentialExternal = external.IsChecked == true; settings.AskAnyApp = anyApp.IsChecked == true;
+        settings.CheckForUpdatesAutomatically = automaticUpdates.IsChecked == true;
+        if (!settings.CheckForUpdatesAutomatically) UpdateNotice.IsOpen = false;
         settings.BriefingMode = briefingMode.SelectedItem?.ToString() ?? "request"; settings.BriefingVoiceThai = (thaiVoice.SelectedItem as VoiceInformation)?.Id; settings.BriefingVoiceEnglish = (englishVoice.SelectedItem as VoiceInformation)?.Id; settings.CompressAudio = compress.IsChecked == true; settings.KeepVideoDays = (int)(double.IsNaN(videoDays.Value) ? 90 : videoDays.Value); settings.KeepAudioDays = (int)(double.IsNaN(audioDays.Value) ? 0 : audioDays.Value); settings.DriveUploadText = uploadText.IsChecked == true; settings.DriveUploadMedia = uploadMedia.IsChecked == true; settings.SyncFolderPerGroup = perGroup.IsChecked == true;
         settings.VideoQuality = quality.SelectedItem?.ToString() ?? "balanced"; settings.RecordMode = mode.SelectedItem?.ToString() ?? "screen"; settings.Save(); RecordButton.Label = settings.RecordMode == "screen" ? "Record Screen" : "Record Voice"; workspace = new(settings.WorkspacePath); DesktopIntegration.SetStartup(startup.IsChecked == true); Refresh();
     }

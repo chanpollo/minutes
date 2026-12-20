@@ -9,20 +9,45 @@ struct NotesRootView: View {
 
     var body: some View {
         Group {
-            if store.meetings.isEmpty && store.liveItems.isEmpty {
-                EmptyWorkspaceView()
-            } else {
-                HStack(spacing: 0) {
-                    Sidebar(store: store)
-                        .frame(width: 260)
-                    Divider()
-                    detail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.hasLibrary {
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        if !store.sidebarHidden {
+                            Sidebar(store: store)
+                                .frame(width: PageMetrics.sidebar(window: proxy.size.width))
+                                .transition(Motion.reduced(reduceMotion) ? .opacity : .move(edge: .leading))
+                            Divider()
+                        }
+                        detail
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
+            } else {
+                EmptyWorkspaceView(newNote: store.newNote)
             }
         }
         .toolbar {
             WindowTitle()
+            if store.hasLibrary {
+                ToolbarItem(placement: .navigation) {
+                    let label = store.sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
+                    Button(action: store.toggleSidebar) {
+                        Label(label, systemImage: "sidebar.left")
+                    }
+                    .help("\(label) (⌃⌘S)")
+                }
+            }
+            if store.canRead && !store.isReading {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: store.toggleReading) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "book")
+                            Text("Reading")
+                        }
+                    }
+                    .help("Read in full screen (⇧⌘R)")
+                }
+            }
             // A note's page is the notes themselves; it has no column to hide.
             if store.page?.item.isNote != true {
                 ToolbarItem(placement: .primaryAction) {
@@ -153,6 +178,8 @@ private extension EventModifiers {
 }
 
 private struct EmptyWorkspaceView: View {
+    let newNote: () -> Void
+
     var body: some View {
         VStack(spacing: 12) {
             Image(nsImage: NSApp.applicationIconImage)
@@ -162,8 +189,13 @@ private struct EmptyWorkspaceView: View {
                 .accessibilityHidden(true)
             Text("No meetings yet")
                 .font(.title2.weight(.semibold))
-            Text("Meetings you record appear here.")
+            Text("Record a meeting or start with a note.")
                 .foregroundStyle(.secondary)
+            Button(action: newNote) {
+                Label("New Note", systemImage: "square.and.pencil")
+            }
+            .controlSize(.large)
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.notesPage)
@@ -178,99 +210,99 @@ private struct MeetingPageView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     /// The Comments | Notes column's width, 260–420 pt.
     @AppStorage("notesAsideWidth") private var asideWidth = Double(AsideWidth.standard)
-    @State private var pageWidth: CGFloat = 0
 
     var body: some View {
         let state = store.state(of: page)
         let reduced = Motion.reduced(systemReduceMotion)
-        let aside: CGFloat = store.asideHidden || !store.hasAside ? 0 : AsideWidth.clamp(CGFloat(asideWidth)) + 1
-        let inset = PageMetrics.inset(column: pageWidth - aside)
-        VStack(spacing: 0) {
-            PageHeader(store: store, page: page, state: state, inset: inset)
-            // A note's editor is a bordered box of its own, so no rule above it (the board draws none).
-            if !MeetingFormat.isNotePage(page, state: state) { Divider() }
-            // Recording, transcribing and done crossfade into each other.
+        GeometryReader { proxy in
+            let limit = AsideWidth.maximum(in: proxy.size.width)
+            let width = min(AsideWidth.clamp(asideWidth), limit)
+            let showAside = store.hasAside && !store.asideHidden
+            let column = proxy.size.width - (showAside ? width + 1 : 0)
+            let inset = PageMetrics.inset(column: column, fullWidth: store.sidebarHidden && !showAside)
+            let textWidth = max(0, column - inset * 2)
             HStack(spacing: 0) {
-                ZStack {
-                    switch state {
-                    case .recording(let live, let levels):
-                        RecordingState(live: live, levels: levels, smooth: !reduced, stop: { store.onStop?() })
-                            .transition(.opacity)
-                    case .transcribing(let progress):
-                        TranscribingState(player: store.player, progress: progress, playable: page.media != .none)
-                            .transition(.opacity)
-                    case .waiting:
-                        TranscribingState(player: store.player, progress: nil, playable: page.media != .none, waiting: true)
-                            .transition(.opacity)
-                    case .done where page.item.isNote:
-                        NotePage(document: store.notes, inset: inset)
-                            .transition(.opacity)
-                    case .done:
-                        HStack(spacing: 0) {
-                            ScrollViewReader { proxy in
-                                ScrollView {
-                                    ZStack(alignment: .topLeading) {
-                                        switch store.tab {
-                                        case .summary:
-                                            SummaryTab(store: store, page: page)
-                                                .transition(.opacity)
-                                        case .transcript:
-                                            TranscriptTab(player: store.player, comments: store.comments, transcript: page.transcript) {
-                                                store.player.seek(to: $0, play: true)
-                                            } rename: { [id = page.item.id] in
-                                                // The meeting the menu was opened on; another can be selected while the name is asked.
-                                                store.renameSpeaker($0, to: $1, in: id)
-                                            }
-                                            .transition(.opacity)
-                                        }
-                                    }
-                                    .padding(.horizontal, inset)
-                                    .padding(.top, 24)
-                                    .padding(.bottom, 32)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .modifier(CommentTextScroller(model: store.comments, proxy: proxy))
-                            }
-                            if !store.asideHidden {
-                                let width = AsideWidth.clamp(CGFloat(asideWidth))
-                                Aside(comments: store.comments, notes: store.notes, tab: store.tab, width: width) {
-                                    asideWidth = Double(AsideWidth.clamp($0))
-                                }
-                                .transition(Motion.reduced(reduced) ? .opacity : ColumnReveal.transition(width: width + 1))
-                            }
-                        }
-                        .transition(.opacity)
+                VStack(spacing: 0) {
+                    PageHeader(store: store, page: page, state: state, inset: inset,
+                               videoHeight: min(240, proxy.size.height * 0.26, textWidth * 9 / 16))
+                    if !MeetingFormat.isNotePage(page, state: state) { Divider() }
+                    content(state, inset: inset, compact: textWidth < 560)
+                        .environment(\.readingMode, store.isReading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .animation(Motion.appear, value: state.kind)
+                    if page.media != .none {
+                        PlayerArea(player: store.player, always: state.kind == .done,
+                                   capture: state.kind == .done && page.hasVideo ? store.capture : nil)
                     }
                 }
-                .animation(Motion.appear, value: state.kind)
-                // Notes can be taken while the meeting is recorded or transcribed; comments wait for the text.
-                if state.kind != .done, store.hasAside, !store.asideHidden {
-                    let width = AsideWidth.clamp(CGFloat(asideWidth))
-                    Aside(comments: nil, notes: store.notes, tab: store.tab, width: width) {
-                        asideWidth = Double(AsideWidth.clamp($0))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showAside {
+                    Aside(comments: state.kind == .done ? store.comments : nil, notes: store.notes,
+                          tab: store.tab, width: width, limit: limit) {
+                        asideWidth = min(AsideWidth.clamp($0), limit)
                     }
-                    .transition(Motion.reduced(reduced) ? .opacity : ColumnReveal.transition(width: width + 1))
+                    .transition(reduced ? .opacity : ColumnReveal.transition(width: width + 1))
                 }
             }
-            if page.media != .none {
-                let video: Bool = { if case .video = page.media { return true } else { return false } }()
-                PlayerArea(player: store.player, always: state.kind == .done, capture: state.kind == .done && video ? store.capture : nil)
+            .background(Color.notesPage)
+        }
+    }
+
+    @ViewBuilder private func content(_ state: NotesStore.PageState, inset: CGFloat, compact: Bool) -> some View {
+        switch state {
+        case .recording(let live, let levels):
+            RecordingState(live: live, levels: levels, smooth: !Motion.reduced(systemReduceMotion), stop: { store.onStop?() })
+        case .transcribing(let progress):
+            TranscribingState(player: store.player, progress: progress, playable: page.media != .none)
+        case .waiting:
+            TranscribingState(player: store.player, progress: nil, playable: page.media != .none, waiting: true)
+        case .done where page.item.isNote:
+            NotePage(document: store.notes, inset: inset)
+        case .done:
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ZStack(alignment: .topLeading) {
+                        switch store.tab {
+                        case .summary:
+                            SummaryTab(store: store, page: page, compact: compact)
+                                .transition(.opacity)
+                        case .transcript:
+                            TranscriptTab(player: store.player, comments: store.comments, transcript: page.transcript,
+                                          compact: compact) {
+                                store.player.seek(to: $0, play: true)
+                            } rename: { [id = page.item.id] in
+                                // The selection can change while the rename prompt is open.
+                                store.renameSpeaker($0, to: $1, in: id)
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, inset)
+                    .padding(.top, 20)
+                    .padding(.bottom, 32)
+                }
+                .modifier(CommentTextScroller(model: store.comments, proxy: proxy))
             }
         }
-        .background(Color.notesPage)
-        .background(GeometryReader { proxy in
-            Color.clear
-                .onAppear { pageWidth = proxy.size.width }
-                .onChange(of: proxy.size.width) { _, width in pageWidth = width }
-        })
+    }
+}
+
+extension MeetingPage {
+    var hasVideo: Bool {
+        if case .video = media { return true }
+        return false
     }
 }
 
 enum PageMetrics {
-    /// The page's left and right margin; the header's title lines up with the text under it. A page column under
-    /// 520 pt, as at the smallest window with the notes column shown, keeps the narrower margin.
-    static func inset(column: CGFloat) -> CGFloat {
-        column > 0 && column < 520 ? 28 : 40
+    static func sidebar(window: CGFloat) -> CGFloat {
+        min(288, max(240, (window * 0.21).rounded()))
+    }
+
+    static func inset(column: CGFloat, fullWidth: Bool) -> CGFloat {
+        if fullWidth { return min(64, max(28, (column * 0.035).rounded())) }
+        return max(column < 560 ? 20 : 36, (column - 760) / 2)
     }
 }
 
@@ -281,6 +313,7 @@ private struct Aside: View {
     let notes: NotesDocument
     let tab: NotesStore.Tab
     let width: CGFloat
+    let limit: CGFloat
     let resize: (CGFloat) -> Void
 
     var body: some View {
@@ -305,7 +338,7 @@ private struct Aside: View {
         .frame(width: width + 1)
         .overlay(alignment: .leading) {
             // Over the divider and a few points into the column, which clips anything further out.
-            ColumnEdge(width: width, resize: resize)
+            ColumnEdge(width: width, limit: limit, resize: resize)
                 .frame(width: 6)
         }
     }
@@ -317,6 +350,11 @@ enum AsideWidth {
 
     static func clamp(_ width: CGFloat) -> CGFloat {
         width.isFinite ? min(max(width, range.lowerBound), range.upperBound) : standard
+    }
+
+    /// Keep the reading column usable without overwriting the user's preferred width on resize.
+    static func maximum(in page: CGFloat) -> CGFloat {
+        clamp(page - 440 - 1)
     }
 }
 
@@ -351,6 +389,7 @@ private struct ColumnReveal: ViewModifier, Animatable {
 /// The draggable left edge of the column; the cursor shows which ways it can still go.
 private struct ColumnEdge: NSViewRepresentable {
     let width: CGFloat
+    let limit: CGFloat
     let resize: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> ColumnEdgeView {
@@ -361,8 +400,9 @@ private struct ColumnEdge: NSViewRepresentable {
 
     func updateNSView(_ view: ColumnEdgeView, context: Context) {
         view.resize = resize
-        if view.width != width {
+        if view.width != width || view.limit != limit {
             view.width = width
+            view.limit = limit
             view.window?.invalidateCursorRects(for: view)
         }
     }
@@ -370,12 +410,13 @@ private struct ColumnEdge: NSViewRepresentable {
 
 final class ColumnEdgeView: NSView {
     var width = AsideWidth.standard
+    var limit = AsideWidth.range.upperBound
     var resize: (CGFloat) -> Void = { _ in }
     private var start: (x: CGFloat, width: CGFloat)?
 
     override func resetCursorRects() {
         let cursor: NSCursor = width <= AsideWidth.range.lowerBound ? .resizeLeft
-            : width >= AsideWidth.range.upperBound ? .resizeRight : .resizeLeftRight
+            : width >= limit ? .resizeRight : .resizeLeftRight
         addCursorRect(bounds, cursor: cursor)
     }
 
@@ -426,91 +467,151 @@ private struct PageHeader: View {
     @ObservedObject var store: NotesStore
     let page: MeetingPage
     let state: NotesStore.PageState
-    var inset: CGFloat = PageMetrics.inset(column: 0)
+    let inset: CGFloat
+    let videoHeight: CGFloat
+
+    private var done: Bool { state.kind == .done }
+    private var note: Bool { MeetingFormat.isNotePage(page, state: state) }
 
     var body: some View {
         let meta = page.item.meta
-        let done: Bool = { if case .done = state { return true } else { return false } }()
-        // A note: the title, its line and the buttons; no people, video, tabs or confidential switch.
-        let note = MeetingFormat.isNotePage(page, state: state)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    // Transcriber holds the folder path while it runs; a rename would move the folder away from it.
-                    if done {
-                        TitleField(title: meta.title, fresh: store.freshNote == page.item.id) { store.rename(page.item.id, to: $0) }
-                    } else {
-                        Text(meta.title)
-                            .font(.system(size: 22, weight: .bold))
-                            .lineLimit(1)
-                            .help("The title can be changed once the transcript is ready")
+        VStack(alignment: .leading, spacing: 0) {
+            if store.isReading {
+                HStack(alignment: .top, spacing: 24) {
+                    PageTitle(title: meta.title).help(meta.title)
+                    Button(action: store.endReading) {
+                        Label("Exit Reading", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if page.item.isArchived {
-                            ArchivedTag()
-                        }
-                        let (line, tail) = MeetingFormat.pageLine(page, state: state)
-                        let app = tail.map { " · " + $0 }.flatMap { line.hasSuffix($0) ? $0 : nil }
-                        // When it does not fit, the app goes to a line of its own rather than the line breaking anywhere.
-                        ViewThatFits(in: .horizontal) {
-                            Text(line).fixedSize()
-                            if let app {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(line.dropLast(app.count)).fixedSize()
-                                    Text(app.dropFirst(3))
-                                }
-                            }
-                            Text(line).lineLimit(2).truncationMode(.tail)
-                        }
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    }
-                }
-                Spacer(minLength: 12)
-                HStack(spacing: 8) {
-                    Menu {
-                        GroupChoices(store: store, item: page.item)
-                    } label: {
-                        Label(store.groupName(store.groupID(of: page.item)) ?? "No group", systemImage: "folder")
-                    }
+                    .controlSize(.large)
                     .fixedSize()
-                    .help("Group")
-                    .accessibilityLabel("Group: \(store.groupName(store.groupID(of: page.item)) ?? "No group")")
-                    // A live recording shows its staging folder.
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([page.item.folder]) }
-                        .disabled(!FileManager.default.fileExists(atPath: page.item.folder.path))
-                    Button("Export") { export(page.item) }
-                        .disabled(!done)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Exit Reading (Esc)")
                 }
-                .fixedSize()
+            } else {
+                actions.padding(.bottom, 12)
+                // Renaming moves the folder. Wait for the transcriber to release it.
+                if done {
+                    TitleField(title: meta.title, fresh: store.freshNote == page.item.id) { store.rename(page.item.id, to: $0) }
+                } else {
+                    PageTitle(title: meta.title)
+                        .help("\(meta.title)\nThe title can be changed once the transcript is ready.")
+                }
             }
-            if !note {
-                People(store: store, id: page.item.id, meta: meta, live: page.staged, canChange: done)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if page.item.isArchived { ArchivedTag() }
+                Image(systemName: "calendar").accessibilityHidden(true)
+                let (line, tail) = MeetingFormat.pageLine(page, state: state)
+                ViewThatFits(in: .horizontal) {
+                    Text(line).fixedSize()
+                    if let tail, line.hasSuffix(" · " + tail) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(line.dropLast(tail.count + 3)).fixedSize()
+                            Text(tail).lineLimit(1)
+                        }
+                    }
+                    Text(line).lineLimit(2)
+                }
+                .textSelection(.enabled)
             }
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .padding(.top, 6)
             if !note, done || page.media != .none {
-                MediaNote(meta: meta, player: store.player, video: { if case .video = page.media { return true } else { return false } }(),
-                          captures: store.captures)
+                MediaNote(meta: meta, player: store.player, video: page.hasVideo, height: videoHeight, captures: store.captures)
+                    .padding(.top, 8)
             }
             if done, !note {
-                HStack(spacing: 12) {
-                    Picker("View", selection: $store.tab.animation(Motion.fade)) {
-                        ForEach(NotesStore.Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    Spacer(minLength: 12)
-                    Toggle("Don't send for summary (confidential)", isOn: Binding(
-                        get: { meta.confidential ?? false },
-                        set: { store.setConfidential($0, for: page.item.id) }))
-                    .toggleStyle(.checkbox)
-                    .foregroundStyle(.secondary)
-                }
+                tabs.padding(.top, 8)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, inset)
-        .padding(.top, 20)
-        .padding(.bottom, 14)
+        .padding(.top, store.isReading ? 28 : 16)
+        .padding(.bottom, done && !note ? 0 : 14)
+    }
+
+    private var actions: some View {
+        let group = store.groupName(store.groupID(of: page.item)) ?? "No group"
+        return HStack(spacing: 14) {
+            Menu {
+                GroupChoices(store: store, item: page.item)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                    Text(group).lineLimit(1).truncationMode(.tail)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .help("Move to group · \(group)")
+            .accessibilityLabel("Group: \(group)")
+            Spacer(minLength: 0)
+            if !note {
+                People(store: store, id: page.item.id, meta: page.item.meta, live: page.staged, canChange: done)
+                    .fixedSize()
+            }
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([page.item.folder])
+            } label: {
+                Label("Finder", systemImage: "magnifyingglass")
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .fixedSize()
+            .accessibilityLabel("Show in Finder")
+            .help("Show in Finder")
+            .disabled(!FileManager.default.fileExists(atPath: page.item.folder.path))
+            Button { export(page.item) } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(.primary)
+            .fixedSize()
+            .disabled(!done)
+            .help("Export as Markdown")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(.secondary)
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 20) {
+            ForEach(NotesStore.Tab.allCases, id: \.self) { tab in
+                let selected = store.tab == tab
+                Button {
+                    Motion.animate(Motion.fade) { store.tab = tab }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab == .summary ? "doc.text" : "waveform")
+                        Text(tab.rawValue)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    .frame(height: 40)
+                    .overlay(alignment: .bottom) {
+                        if selected {
+                            Capsule().fill(Color.accentColor).frame(height: 2)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            Toggle("Confidential", isOn: Binding(
+                get: { page.item.meta.confidential ?? false },
+                set: { store.setConfidential($0, for: page.item.id) }))
+                .toggleStyle(.checkbox)
+                .foregroundStyle(.secondary)
+                .help("Don’t send for summary or sync this meeting")
+                .accessibilityHint("Don’t send for summary or sync this meeting")
+        }
     }
 
     private func export(_ item: MeetingItem) {
@@ -529,60 +630,78 @@ private struct PageHeader: View {
     }
 }
 
-/// Me and the calendar's invitees as chips.
+/// Calendar guests can be numerous, so the header shows a count and the popover holds the list.
 private struct People: View {
     @ObservedObject var store: NotesStore
     let id: String
     let meta: MeetingMeta
     let live: Bool
     let canChange: Bool
-    // Every event on when the meeting began; two or more means it may have been named after the wrong one.
+    @State private var showing = false
     @State private var events: [CalendarEvent] = []
 
     var body: some View {
-        let people = ["Me"] + (meta.attendees ?? [])
-        let source = meta.attendees != nil ? "from Calendar" : live ? "No calendar event at this time" : nil
-        FlowLayout(spacing: 6) {
-            ForEach(Array(people.enumerated()), id: \.offset) { _, name in
-                Text(name)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 9)
-                    .frame(height: 22)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+        let guests = meta.attendees ?? []
+        Button { showing.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "person.2")
+                Text(guests.isEmpty ? "Me" : "\(guests.count) invited")
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
-            if let source {
-                Text(source)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(height: 22)
-            }
-            if canChange, events.count > 1 {
-                Menu {
-                    ForEach(Array(events.enumerated()), id: \.offset) { _, event in
-                        Button {
-                            store.useEvent(event, for: id)
-                        } label: {
-                            if event.title == meta.title {
-                                Label(Self.label(event), systemImage: "checkmark")
-                            } else {
-                                Text(Self.label(event))
-                            }
-                        }
-                        .disabled(event.title == meta.title)
-                    }
-                } label: {
-                    Text("Other meetings at this time")
-                        .font(.system(size: 12))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .frame(height: 22)
-                .help("Name this meeting after another event on your calendar, with its invitees")
-            }
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
         }
-        .accessibilityElement(children: .contain)
-        .task(id: "\(meta.startedAt.timeIntervalSince1970)\(canChange)") {
-            events = canChange ? CalendarTitle.on(appBundleID: meta.bundleID, voice: meta.recordMode == .voice, at: meta.startedAt) : []
+        .help("View people and calendar events")
+        .accessibilityLabel("People, \(guests.count) invited")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("People").font(.headline).accessibilityAddTraits(.isHeader)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array((["Me"] + guests).enumerated()), id: \.offset) { _, name in
+                            Label(name, systemImage: "person")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                }
+                .frame(maxHeight: 240)
+                .fixedSize(horizontal: false, vertical: true)
+                if meta.attendees != nil {
+                    Text("Invitees from Calendar").foregroundStyle(.secondary)
+                } else if live {
+                    Text("No calendar event at this time").foregroundStyle(.secondary)
+                }
+                if events.count > 1, canChange {
+                    Divider()
+                    Menu("Other meetings at this time") {
+                        ForEach(Array(events.enumerated()), id: \.offset) { _, event in
+                            Button {
+                                showing = false
+                                store.useEvent(event, for: id)
+                            } label: {
+                                if event.title == meta.title {
+                                    Label(Self.label(event), systemImage: "checkmark")
+                                } else {
+                                    Text(Self.label(event))
+                                }
+                            }
+                            .disabled(event.title == meta.title)
+                        }
+                    }
+                    .help("Use the title and invitees from another calendar event")
+                }
+            }
+            .font(.body)
+            .foregroundStyle(.primary)
+            .padding(16)
+            .frame(width: 284)
+            .task {
+                if canChange {
+                    events = CalendarTitle.on(appBundleID: meta.bundleID, voice: meta.recordMode == .voice, at: meta.startedAt)
+                }
+            }
         }
     }
 
@@ -598,6 +717,7 @@ private struct MediaNote: View {
     let meta: MeetingMeta
     @ObservedObject var player: MediaPlayer
     let video: Bool
+    let height: CGFloat
     let captures: Int
     @AppStorage("notesVideoCollapsed") private var collapsed = false
     @State private var flash = 0.0
@@ -624,8 +744,7 @@ private struct MediaNote: View {
                 .accessibilityLabel(collapsed ? "Show Video" : "Hide Video")
                 if !collapsed {
                     VideoView(player: player.player)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .frame(maxHeight: 240)
+                        .frame(width: height * 16 / 9, height: height)
                         .overlay {
                             if let poster = player.poster, player.time < player.videoStart {
                                 Image(decorative: poster, scale: 1)
@@ -637,6 +756,7 @@ private struct MediaNote: View {
                         .overlay(Color.white.opacity(flash).allowsHitTesting(false))
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                        .frame(maxWidth: .infinity)
                 }
             }
             .onChange(of: captures) {
@@ -671,80 +791,64 @@ private struct MediaNote: View {
     }
 }
 
-private struct TitleField: View {
+private struct PageTitle: View {
     let title: String
-    /// A note just made: the field starts empty with the caret in it, so typing names the note.
-    var fresh = false
-    let commit: (String) -> Bool
-    @State private var draft = ""
-    @FocusState private var focused: Bool
+    static let font = Font.system(size: 25, weight: .bold)
 
     var body: some View {
-        TextField("Untitled", text: $draft)
-            .textFieldStyle(.plain)
-            .font(.system(size: 22, weight: .bold))
-            .accessibilityLabel("Title")
-            .focused($focused)
-            .onAppear {
-                draft = fresh ? "" : title
-                if fresh { DispatchQueue.main.async { focused = true } }
-            }
-            .onChange(of: title) { _, new in if !focused { draft = new } }
-            .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
-            .onSubmit(save)
-            // Switching meetings removes the field before it reports losing focus.
-            .onDisappear(perform: save)
-            .onExitCommand {
-                draft = title
-                focused = false
-            }
-    }
-
-    private func save() {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != title else {
-            draft = title
-            return
-        }
-        if !commit(trimmed) { draft = title }
+        Text(title)
+            .font(Self.font)
+            .lineLimit(2)
+            .minimumScaleFactor(0.86)
+            .truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Lays chips out in rows, wrapping to the next row when one does not fit.
-private struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
+private struct TitleField: View {
+    let title: String
+    let fresh: Bool
+    let commit: (String) -> Bool
+    @State private var draft = ""
+    @State private var editing = false
+    @FocusState private var focused: Bool
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        let width = rows.map { $0.last.map { $0.frame.maxX } ?? 0 }.max() ?? 0
-        return CGSize(width: width, height: rows.last?.last?.frame.maxY ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for row in arrange(width: bounds.width, subviews: subviews) {
-            for (index, frame) in row {
-                subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                                      proposal: ProposedViewSize(frame.size))
+    var body: some View {
+        Group {
+            if editing {
+                TextField("Untitled", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(PageTitle.font)
+                    .accessibilityLabel("Title")
+                    .focused($focused)
+                    .onAppear { focused = true }
+                    .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
+                    .onSubmit(save)
+                    .onExitCommand { editing = false }
+            } else {
+                Button {
+                    draft = title
+                    editing = true
+                } label: {
+                    PageTitle(title: title).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(title)\nClick to rename")
+                .accessibilityHint("Rename title")
             }
         }
+        .onAppear { if fresh { editing = true } }
+        // Switching meetings can remove the field before it reports losing focus.
+        .onDisappear(perform: save)
     }
 
-    private func arrange(width: CGFloat, subviews: Subviews) -> [[(index: Int, frame: CGRect)]] {
-        var rows: [[(index: Int, frame: CGRect)]] = [[]]
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for (index, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                rows.append([])
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            rows[rows.count - 1].append((index, CGRect(origin: CGPoint(x: x, y: y), size: size)))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return rows
+    private func save() {
+        guard editing else { return }
+        editing = false
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, trimmed != title { _ = commit(trimmed) }
     }
 }
 

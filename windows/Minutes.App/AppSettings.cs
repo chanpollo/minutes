@@ -20,6 +20,7 @@ public sealed class AppSettings
     public int BriefingRate { get; set; } = 2;
     public string SummaryLanguage { get; set; } = "thai";
     public bool AskAnyApp { get; set; }
+    public bool CheckForUpdatesAutomatically { get; set; } = true;
     public HashSet<string> MeetingAppsOff { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> MeetingAppsOn { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> AlwaysRecord { get; set; } = new(StringComparer.OrdinalIgnoreCase);

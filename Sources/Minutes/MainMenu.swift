@@ -70,8 +70,11 @@ enum MainMenu {
         item("Insert Picture…", #selector(NotesTextView.formatInsertPicture(_:)), "i", [.command, .shift])
 
         let view = submenu(of: main, "View")
+        view.addItem(withTitle: "Hide Sidebar", action: #selector(NotesWindowController.toggleSidebar(_:)), keyEquivalent: "s")
+            .keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Hide Notes", action: #selector(NotesWindowController.toggleNotesColumn(_:)), keyEquivalent: "0")
             .keyEquivalentModifierMask = [.command, .option]
+        view.addItem(withTitle: "Enter Reading", action: #selector(NotesWindowController.toggleReading(_:)), keyEquivalent: "R")
         view.items.forEach { $0.target = NotesWindowController.shared }
 
         // The selected meeting in the notes window; the sidebar's right-click menu has the same.

@@ -23,13 +23,21 @@ struct SettingsRootView: View {
 
 /// "Minutes 0.6.1 (10)" at the foot of every pane; a click opens About Minutes.
 private struct VersionLine: View {
+    @State private var checksAutomatically = AppUpdater.shared.checksAutomatically
+
     var body: some View {
-        Button(AppVersion.current.line) { VersionsWindowController.shared.show() }
-            .buttonStyle(.plain)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .accessibilityLabel("About Minutes")
+        HStack {
+            Toggle("Check for updates automatically", isOn: $checksAutomatically)
+                .controlSize(.small)
+                .help("Check for new versions daily. You choose when to install.")
+                .onChange(of: checksAutomatically) { AppUpdater.shared.checksAutomatically = checksAutomatically }
+            Spacer()
+            Button(AppVersion.current.line) { VersionsWindowController.shared.show() }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("About Minutes")
+        }
     }
 }
 

@@ -2,9 +2,14 @@
 
 ## User flow
 
-Install 1.1.0 manually once if you have 1.0.0. On Mac use **Minutes → Check for Updates…** (also in the menu bar); on Windows use **Check for Updates** in the toolbar. Confirm installation to download, replace the app and restart. Windows users must use the new Setup installer or Velopack portable package; the old raw ZIP is not update-enabled.
+On 1.1.x, use **Minutes → Check for Updates…** on Mac or **Check for Updates** in the Windows toolbar to get 1.2.0. Versions up to 1.0.0 and the old Windows raw ZIP require a manual installation. Use the Mac DMG, Windows Setup or the Velopack portable package.
 
-Updates are user-initiated. The app does not silently replace itself at startup. Recording and processing must finish before checking/installing; if a Mac task starts after downloading, Sparkle postpones relaunch until it finishes. Windows holds the capture and processing locks while updating. Notes are saved before exit. Workspaces and models are outside the application directory and must never be removed by an updater.
+From 1.2.0, both desktop apps check GitHub for newer stable releases during idle time. Turn off **Check for updates automatically** in Settings to check manually only. No meeting files are sent for update checks.
+
+- On Mac, Sparkle schedules daily checks. Confirm the update in its prompt or choose to be reminded later. If a meeting task starts while the feed loads, Minutes defers the offer. If a task starts after downloading, Sparkle postpones relaunch until it finishes.
+- On Windows, Minutes checks after startup and then daily. Busy checks wait for an idle interval. A failed background check retries later without changing the meeting status. Select **Review update** in the banner, then **Update & Restart** to confirm. Closing the banner leaves the toolbar command available.
+
+Only a confirmed update downloads and installs the package. Finish recording and processing before installing. Windows holds the capture and processing locks during a manual update. Notes are saved before exit. Workspaces and models remain outside the application directory.
 
 ## macOS release
 

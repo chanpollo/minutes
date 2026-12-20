@@ -6,6 +6,11 @@ extension Color {
     static let recording = Color(nsColor: .recordDot)
     static let notesPage = Color(nsColor: .textBackgroundColor)
     static let notesChrome = Color(nsColor: .windowBackgroundColor)
+    static let library = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 0.13, alpha: 1)
+            : NSColor(srgbRed: 0.955, green: 0.96, blue: 0.972, alpha: 1)
+    })
     static let notesAside = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(white: 0.145, alpha: 1)
@@ -24,12 +29,14 @@ struct Sidebar: View {
         let sections = store.sections
         let listed = sections.flatMap(\.items)
         VStack(spacing: 0) {
-            SearchField(text: $store.query, prompt: "Search transcripts and notes")
-                .padding(.horizontal, 10)
-                .padding(.top, 12)
+            LibraryHeader { listFocused = false; store.newNote() }
+            SearchField(text: $store.query, requestFocus: $store.searchRequested, prompt: "Search meetings and notes")
+                .padding(.horizontal, 14)
+                .padding(.bottom, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     GroupsSection(store: store, drag: drag, reduced: reduced) { listFocused = true }
+                    Divider().padding(.horizontal, 8)
                     if sections.isEmpty {
                         Text(emptyText)
                             .font(.callout)
@@ -57,7 +64,6 @@ struct Sidebar: View {
             .focused($listFocused)
             .onKeyPress(.upArrow) { step(-1, in: listed, reduced: reduced) }
             .onKeyPress(.downArrow) { step(1, in: listed, reduced: reduced) }
-            // The toast sits above the New Note bar, over the last rows.
             .overlay(alignment: .bottom) {
                 if let toast = store.toast {
                     UndoToast(toast: toast, undo: store.undoToast, hold: store.holdToast)
@@ -67,10 +73,8 @@ struct Sidebar: View {
                         .transition(.asymmetric(insertion: reduced ? .opacity : .opacity.combined(with: .offset(y: 8)), removal: .opacity))
                 }
             }
-            Divider()
-            NewNoteBar { listFocused = false; store.newNote() }
         }
-        .background(Color.notesChrome)
+        .background(Color.library)
         .onChange(of: store.query) { store.swipe.close(animated: false) }
     }
 
@@ -113,30 +117,28 @@ struct Sidebar: View {
     }
 }
 
-/// Pinned to the foot of the sidebar: a note dated now, in the chosen group, with nothing recorded.
-private struct NewNoteBar: View {
+private struct LibraryHeader: View {
     let make: () -> Void
 
     var body: some View {
         HStack {
+            Text("Library")
+                .font(.system(size: 19, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
             Button(action: make) {
-                HStack(spacing: 7) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 14, weight: .medium))
-                    Text("New Note")
-                        .font(.system(size: 13, weight: .medium))
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Label("New Note", systemImage: "square.and.pencil")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(minHeight: 26)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
             .help("New Note (⌘N)")
-            .accessibilityLabel("New Note")
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 18)
+        .padding(.top, 15)
+        .padding(.bottom, 12)
     }
 }
 
@@ -182,7 +184,7 @@ private struct GroupsSection: View {
             }
             .padding(.trailing, 2)
             GroupRow(name: "All meetings", count: store.count(in: nil), on: store.groupFilter == nil && !store.showingArchived,
-                     targeted: drag.target == .all) { pick(nil) }
+                     targeted: drag.target == .all, symbol: "tray.full") { pick(nil) }
                 .onDrop(of: [.minutesSidebarItem], delegate: SidebarDropDelegate(target: .all, drag: drag, store: store))
             ForEach(drag.displayed(store.groups)) { group in
                 let count = store.count(in: group.id)
@@ -280,6 +282,7 @@ private struct GroupRow: View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 13))
+                .foregroundStyle(on ? Color.accentColor : Color.secondary)
                 .frame(width: 16)
             if let editing, let groupID {
                 GroupNameField(store: editing, groupID: groupID)
@@ -288,6 +291,7 @@ private struct GroupRow: View {
                     .fontWeight(on ? .semibold : .regular)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .help(name)
                 Spacer(minLength: 4)
                 Text("\(count)")
                     .font(.system(size: 12))
@@ -392,7 +396,7 @@ private struct MeetingList: View {
     }
 
     var body: some View {
-        let fill: Color = activeState == .key ? .accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        let fill = Color.accentColor.opacity(activeState == .key ? 0.15 : 0.09)
         let entries = sections.enumerated().flatMap { index, section in
             [Entry.header(section, first: index == 0)] + section.items.map { Entry.row($0, pinned: section.pinned) }
         }
@@ -458,8 +462,6 @@ private struct MeetingRow: View, Equatable {
     let inPinned: Bool
     let selectionFill: Color
     let picked: () -> Void
-    @Environment(\.controlActiveState) private var activeState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (a: MeetingRow, b: MeetingRow) -> Bool {
         a.track === b.track && a.state == b.state && a.inPinned == b.inPinned && a.selectionFill == b.selectionFill
@@ -469,19 +471,11 @@ private struct MeetingRow: View, Equatable {
 
     var body: some View {
         let selected = state.selected
-        let emphasized = selected && activeState == .key
-        let secondary: Color = emphasized ? .white.opacity(0.85) : .secondary
         SwipeTracked(track: track, sides: { store.swipeSides(item.id) }, fill: selected ? selectionFill : .clear,
                      act: { store.swipeAction(item.id, $0) }) {
-            MeetingLabel(item: item, state: state, secondary: secondary, inPinned: inPinned, emphasized: emphasized)
-                .foregroundStyle(emphasized ? Color.white : Color.primary)
-                // When the fill slides, the text turns white once the fill is nearly under it, never white on white.
-                .transaction(value: emphasized) { transaction in
-                    guard transaction.animation != nil else { return }
-                    transaction.animation = Motion.reduced(reduceMotion) ? nil : emphasized ? Motion.textFollowsFill : Motion.fade
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 7)
+            MeetingLabel(item: item, state: state, inPinned: inPinned)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
         }
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .anchorPreference(key: SelectedRow.self, value: .bounds) { selected ? $0 : nil }
@@ -490,6 +484,7 @@ private struct MeetingRow: View, Equatable {
         })
         .contentShape(Rectangle())
         .onTapGesture(perform: picked)
+        .help(item.meta.title)
         .onDrag {
             store.swipe.close(animated: false)
             return drag.begin(.meeting(item.id))
@@ -561,7 +556,7 @@ struct MeetingDragPreview: View {
     let item: MeetingItem
 
     var body: some View {
-        LiftedRow { MeetingLabel(item: item, state: MeetingRowState(), secondary: .secondary) }
+        LiftedRow { MeetingLabel(item: item, state: MeetingRowState()) }
     }
 }
 
@@ -574,14 +569,12 @@ struct GroupDragPreview: View {
     }
 }
 
-/// Title and time, then the status line.
+/// Leave the full first line for the title. The time and status share the next line.
 private struct MeetingLabel: View {
     let item: MeetingItem
     let state: MeetingRowState
-    let secondary: Color
     /// Under Pinned, other days show `Yesterday` or the date instead of the time.
     var inPinned = false
-    var emphasized = false
 
     /// What of the meta the row shows.
     static func key(_ meta: MeetingMeta) -> [String] {
@@ -591,38 +584,40 @@ private struct MeetingLabel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                // A note not yet named shows its placeholder quietly.
-                Text(item.meta.title)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(item.isNote && item.meta.title == "Untitled" ? secondary : emphasized ? Color.white : Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                // The pin as text, so the row lines up on the time's baseline whether pinned or not.
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if item.isPinned {
-                        Text(Image(systemName: "pin.fill"))
-                            .font(.system(size: 9))
-                            .foregroundStyle(emphasized ? Color.white : Color.swipePin)
-                            .accessibilityLabel("Pinned")
-                    }
-                    Text(inPinned ? MeetingFormat.pinnedTime(item.meta.startedAt) : MeetingFormat.time(item.meta.startedAt))
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if item.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.swipePin)
+                        .accessibilityLabel("Pinned")
                 }
+                Text(item.meta.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(item.isNote && item.meta.title == "Untitled" ? Color.secondary : Color.primary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 if state.archivedTag {
-                    ArchivedTag(emphasized: emphasized)
+                    ArchivedTag()
+                } else if state.phase == nil {
+                    Image(systemName: item.isNote ? "note.text" : item.meta.recordMode == .voice ? "waveform" : "video")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(state.selected ? Color.accentColor : .secondary)
+                        .accessibilityHidden(true)
                 }
                 RowStatus(item: item, phase: state.phase)
+                Spacer(minLength: 0)
+                if state.phase == nil {
+                    Text(inPinned ? MeetingFormat.pinnedTime(item.meta.startedAt) : MeetingFormat.time(item.meta.startedAt))
+                        .fixedSize()
+                }
             }
             .font(.system(size: 12))
             .monospacedDigit()
-            .foregroundStyle(secondary)
+            .foregroundStyle(.secondary)
             .lineLimit(1)
         }
     }
@@ -630,15 +625,13 @@ private struct MeetingLabel: View {
 
 /// Marks an archived meeting among search results and on its page.
 struct ArchivedTag: View {
-    var emphasized = false
-
     var body: some View {
         Text("Archived")
             .font(.system(size: 11))
             .padding(.horizontal, 5)
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(emphasized ? Color.white.opacity(0.6) : Color.primary.opacity(0.18)))
-            .foregroundStyle(emphasized ? Color.white : Color.secondary)
+                .strokeBorder(Color.primary.opacity(0.18)))
+            .foregroundStyle(.secondary)
     }
 }
 
@@ -669,7 +662,15 @@ private struct RowStatus: View {
         } else if item.meta.transcriptError != nil {
             Text(join("Transcription failed", app))
         } else {
-            Text(MeetingFormat.rowLabel(item))
+            let full = MeetingFormat.rowLabel(item)
+            ViewThatFits(in: .horizontal) {
+                Text(full).fixedSize()
+                if let app, !item.isNote {
+                    let short = app == "Microsoft Teams" ? "Teams" : app
+                    Text(join(MeetingFormat.duration(item.meta) ?? item.meta.recordMode.name, short))
+                }
+            }
+            .accessibilityLabel(full)
         }
     }
 
@@ -773,10 +774,11 @@ private extension Color {
 
 struct SearchField: NSViewRepresentable {
     @Binding var text: String
+    @Binding var requestFocus: Bool
     let prompt: String
 
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
         field.placeholderString = prompt
         field.controlSize = .large
         field.delegate = context.coordinator
@@ -784,8 +786,29 @@ struct SearchField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSSearchField, context: Context) {
+    func updateNSView(_ field: Field, context: Context) {
         if field.stringValue != text { field.stringValue = text }
+        field.pendingFocus = requestFocus ? $requestFocus : nil
+        field.focusIfReady()
+    }
+
+    final class Field: NSSearchField {
+        var pendingFocus: Binding<Bool>?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            focusIfReady()
+        }
+
+        // ⌘F can create the sidebar before SwiftUI attaches it to the window.
+        func focusIfReady() {
+            guard pendingFocus != nil, window != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window, let pendingFocus, pendingFocus.wrappedValue else { return }
+                pendingFocus.wrappedValue = false
+                window.makeFirstResponder(self)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }

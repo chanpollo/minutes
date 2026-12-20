@@ -19,6 +19,8 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let store = NotesStore()
     private let undoManager = SidebarUndoManager()
+    private enum ReadingScreen { case entering, entered, hidToolbar }
+    private var readingScreen: ReadingScreen?
 
     private override init() {
         super.init()
@@ -27,6 +29,7 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
         store.onError = { [weak self] error in self?.present(error) }
         store.onRecord = { [weak self] in self?.onRecord?($0) }
         store.onStop = { [weak self] in self?.onStop?() }
+        store.onReadingChange = { [weak self] in self?.updateReadingScreen($0) }
         NotificationCenter.default.addObserver(
             self, selector: #selector(willTerminate), name: NSApplication.willTerminateNotification, object: nil)
     }
@@ -65,23 +68,73 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
 
     /// Edit > Find: puts the cursor in the sidebar's search field.
     @objc func focusSearch() {
-        guard let window, window.isVisible else { return }
-        func field(in view: NSView) -> NSSearchField? {
-            if let field = view as? NSSearchField { return field }
-            for subview in view.subviews {
-                if let found = field(in: subview) { return found }
-            }
-            return nil
-        }
-        if let field = field(in: window.contentView?.superview ?? window.contentView ?? NSView()) {
-            window.makeFirstResponder(field)
-        }
+        guard window?.isVisible == true else { return }
+        store.focusSearch()
+    }
+
+    @objc func toggleSidebar(_ sender: Any?) {
+        store.toggleSidebar()
     }
 
     /// View > Hide Notes / Show Notes: the Comments | Notes column beside the page. A note's page has none.
     @objc func toggleNotesColumn(_ sender: Any?) {
         guard store.hasAside else { return }
         store.toggleAside()
+    }
+
+    @objc func toggleReading(_ sender: Any?) {
+        store.toggleReading()
+    }
+
+    /// Only leave full screen if Reading entered it. AppKit finishes the transition asynchronously.
+    private func updateReadingScreen(_ reading: Bool) {
+        guard let window else { return }
+        if reading {
+            guard readingScreen == nil else { return }
+            if window.styleMask.contains(.fullScreen) {
+                if let toolbar = window.toolbar, toolbar.isVisible {
+                    readingScreen = .hidToolbar
+                    toolbar.isVisible = false
+                }
+            } else {
+                readingScreen = .entering
+                window.toggleFullScreen(nil)
+            }
+        } else if readingScreen == .entered {
+            readingScreen = nil
+            window.toggleFullScreen(nil)
+        } else if readingScreen == .hidToolbar {
+            readingScreen = nil
+            // Restoring the toolbar after a system exit can grow the regular window by one toolbar height.
+            let frame = window.frame
+            window.toolbar?.isVisible = true
+            if !window.styleMask.contains(.fullScreen) { window.setFrame(frame, display: true) }
+        }
+    }
+
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions options: NSApplication.PresentationOptions)
+        -> NSApplication.PresentationOptions {
+        store.isReading ? options.union(.autoHideToolbar) : options
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard readingScreen == .entering else { return }
+        readingScreen = .entered
+        if !store.isReading { updateReadingScreen(false) }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        resetReading()
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        resetReading()
+    }
+
+    private func resetReading() {
+        // AppKit restores toolbar visibility at the end of its animation.
+        if readingScreen != .hidToolbar { readingScreen = nil }
+        store.endReading()
     }
 
     /// File › New Note (⌘N), the menu bar and the Dock: the window comes up if need be, with the new note selected.
@@ -119,6 +172,7 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        resetReading()
         store.close()
     }
 
@@ -162,6 +216,7 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
     /// One toolbar across the whole window (title in the middle, Record at the end) above the sidebar and the page.
     static func configure(_ window: NSWindow, store: NotesStore) {
         window.styleMask = styleMask
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.title = "Minutes"
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
@@ -225,9 +280,15 @@ extension NotesWindowController: NSMenuItemValidation {
         case #selector(pinMeeting): command = .pin
         case #selector(archiveMeeting): command = .archive
         case #selector(deleteMeeting): command = .delete
+        case #selector(toggleSidebar(_:)):
+            item.title = store.sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
+            return (window?.isKeyWindow ?? false) && store.hasLibrary
         case #selector(toggleNotesColumn(_:)):
             item.title = store.asideHidden ? "Show Notes" : "Hide Notes"
             return (window?.isKeyWindow ?? false) && store.hasAside
+        case #selector(toggleReading(_:)):
+            item.title = store.isReading ? "Exit Reading" : "Enter Reading"
+            return (window?.isKeyWindow ?? false) && (store.isReading || store.canRead)
         default: return true
         }
         let state = store.command(command, for: store.menuTarget)
@@ -347,6 +408,7 @@ final class NotesStore: ObservableObject {
     @Published private(set) var busy: Set<String> = []
     @Published private(set) var model = SummaryModel.current
     @Published var query = ""
+    @Published var searchRequested = false
     @Published var tab = Tab.summary
     /// Being recorded, transcribed or waiting for the transcriber; the recording first, then the transcriber's order.
     @Published private(set) var live: [LiveMeeting] = []
@@ -367,8 +429,13 @@ final class NotesStore: ObservableObject {
     @Published private(set) var look: PictureLook?
     /// Counts Capture presses; the video flashes on each.
     @Published private(set) var captures = 0
-    /// The Comments | Notes column is hidden and the page takes the full width.
-    @Published private(set) var asideHidden = UserDefaults.standard.bool(forKey: NotesStore.asideHiddenKey)
+    /// Reading temporarily hides both panels without changing their saved visibility.
+    @Published private(set) var isReading = false
+    var sidebarHidden: Bool { isReading || sidebarCollapsed }
+    var asideHidden: Bool { isReading || asideCollapsed }
+    @Published private var sidebarCollapsed = UserDefaults.standard.bool(forKey: NotesStore.sidebarHiddenKey)
+    private static let sidebarHiddenKey = "notesSidebarHidden"
+    @Published private var asideCollapsed = UserDefaults.standard.bool(forKey: NotesStore.asideHiddenKey)
     static let asideHiddenKey = "notesAsideHidden"
     /// The note New Note just made: its title field opens empty, with the caret in it.
     @Published private(set) var freshNote: String?
@@ -384,6 +451,7 @@ final class NotesStore: ObservableObject {
     var onError: ((Error) -> Void)?
     var onRecord: ((RecordEntry) -> Void)?
     var onStop: (() -> Void)?
+    var onReadingChange: ((Bool) -> Void)?
 
     private var isOpen = false
     // Nothing animates while the window first fills.
@@ -432,18 +500,63 @@ final class NotesStore: ObservableObject {
             .sink { [weak self] _ in self?.showAside() }
     }
 
+    var hasLibrary: Bool { !meetings.isEmpty || !liveItems.isEmpty }
+
+    var canRead: Bool {
+        guard let page, page.item.id == selectedID, case .done = state(of: page) else { return false }
+        return true
+    }
+
+    func toggleReading() {
+        if isReading { return endReading() }
+        guard canRead else { return }
+        finishCurrentGroupEdit()
+        swipe.close(animated: false)
+        searchRequested = false
+        isReading = true
+        onReadingChange?(true)
+    }
+
+    func endReading() {
+        guard isReading else { return }
+        isReading = false
+        onReadingChange?(false)
+    }
+
+    func focusSearch() {
+        guard hasLibrary else { return }
+        // The animated insertion reads the request as soon as it creates the field.
+        searchRequested = true
+        if sidebarHidden { toggleSidebar() }
+    }
+
+    func toggleSidebar() {
+        let hide = !sidebarHidden
+        endReading()
+        guard hide != sidebarCollapsed else { return }
+        if hide {
+            searchRequested = false
+            finishCurrentGroupEdit()
+            swipe.close(animated: false)
+        }
+        Motion.animate(Motion.settle) { sidebarCollapsed = hide }
+        UserDefaults.standard.set(hide, forKey: Self.sidebarHiddenKey)
+    }
+
     func toggleAside() {
         setAside(hidden: !asideHidden)
     }
 
     func showAside() {
-        if asideHidden { setAside(hidden: false) }
+        setAside(hidden: false)
     }
 
     private func setAside(hidden: Bool) {
+        endReading()
+        guard hidden != asideCollapsed else { return }
         let window = NSApp.keyWindow
         if hidden { refocusNotes = window?.firstResponder is NotesTextView }
-        Motion.animate(Motion.reduceMotion ? Motion.fade : Motion.appear) { asideHidden = hidden }
+        Motion.animate(Motion.reduceMotion ? Motion.fade : Motion.appear) { asideCollapsed = hidden }
         UserDefaults.standard.set(hidden, forKey: Self.asideHiddenKey)
         guard !hidden, refocusNotes else { return }
         refocusNotes = false
@@ -508,6 +621,7 @@ final class NotesStore: ObservableObject {
 
     func select(_ id: String?) {
         guard id != selectedID else { return }
+        endReading()
         saveNotes()
         selectedID = id
         if freshNote != id { freshNote = nil }
@@ -761,6 +875,7 @@ final class NotesStore: ObservableObject {
 
     /// Another meeting crossfades in; the same meeting crossfades only what changed on it.
     private func show(_ new: MeetingPage?) {
+        if isReading, new.map({ state(of: $0).kind }) != .done { endReading() }
         let animation: Animation? = pageShown ? (new?.item.id == page?.item.id ? Motion.appear : Motion.fade) : nil
         Motion.animate(animation) { page = new }
         pageShown = isOpen
@@ -1387,6 +1502,7 @@ final class NotesStore: ObservableObject {
     /// "+": a group named "New Group", its name ready to be typed over. With a meeting, that meeting goes into it.
     @discardableResult
     func beginNewGroup(moving meetingID: String? = nil) -> MeetingGroup? {
+        if sidebarHidden { toggleSidebar() }
         finishCurrentGroupEdit()
         // One transaction, so the row slides in already showing its name field.
         return Motion.animate(populated ? Motion.move() : nil) {

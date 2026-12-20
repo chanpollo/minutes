@@ -11,7 +11,14 @@
       <AppBarButton x:Name="UpdateButton" Label="Check for Updates" Icon="Download" Click="Update_Click"/>
       <AppBarButton Label="Settings" Icon="Setting" Click="Settings_Click"/>
     </CommandBar>
-    <InfoBar x:Name="Status" Grid.Row="1" Grid.ColumnSpan="3" IsOpen="True" IsClosable="False" Message="" Severity="Informational"/>
+    <StackPanel Grid.Row="1" Grid.ColumnSpan="3">
+      <InfoBar x:Name="UpdateNotice" IsOpen="False" IsClosable="True" Severity="Informational">
+        <InfoBar.ActionButton>
+          <Button Content="Review update" Click="Update_Click"/>
+        </InfoBar.ActionButton>
+      </InfoBar>
+      <InfoBar x:Name="Status" IsOpen="True" IsClosable="False" Message="" Severity="Informational"/>
+    </StackPanel>
     <Grid Grid.Row="2" RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <TextBox x:Name="Search" PlaceholderText="Search meetings" TextChanged="Search_Changed"/>
       <ComboBox x:Name="Filter" Grid.Row="1" SelectionChanged="Filter_Changed" SelectedIndex="0" HorizontalAlignment="Stretch"><ComboBoxItem Content="Meetings"/><ComboBoxItem Content="Pinned"/><ComboBoxItem Content="Archived"/></ComboBox>

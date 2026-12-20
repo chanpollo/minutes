@@ -7,6 +7,10 @@
     <key>SUPublicEDKey</key>
     <string>mssVh+5af0uOneW7sjfPA/Zxa7LnXXkMjYa5Q/g5LlY=</string>
     <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
+    <key>SUAllowsAutomaticUpdates</key>
     <false/>
     <key>SUAutomaticallyUpdate</key>
     <false/>

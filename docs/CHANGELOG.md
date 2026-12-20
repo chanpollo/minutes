@@ -2,6 +2,11 @@
 
 Newest first. One heading per build: `## <version> (<build>) — <date>`. build.sh copies this file into the app; About Minutes reads it.
 
+## 1.2.0 (23) — 2026-12-20
+- On Mac, click Reading or press ⇧⌘R to read a meeting or note in full screen. Esc restores your previous layout.
+- Hide the library and notes separately, search with ⌘F and see more of long meeting titles. Narrow Mac windows stack transcript turns and action items.
+- Mac and Windows now check for new versions automatically while idle. You decide when to install and restart. Turn automatic checks off in Settings if you prefer manual checks.
+
 ## 1.1.1 (22) — 2026-12-17
 - Record the raw microphone on Mac, including when using built-in speakers. Minutes no longer enables Apple's voice processing alongside Teams or changes that processing when output devices change.
 - Coalesce microphone configuration changes and cancel pending restarts when recording stops. If microphone recovery fails, stop recording, preserve captured audio and show an error instead of continuing silently.

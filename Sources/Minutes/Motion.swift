@@ -26,8 +26,6 @@ enum Motion {
     static var fade: Animation { .easeOut(duration: fadeDuration) }
     /// Drag, reorder, inserts and deletes in a list, selection.
     static var spring: Animation { .spring(response: 0.3 * timeScale, dampingFraction: 0.85) }
-    /// A selected row's text, once the selection spring has mostly arrived.
-    static var textFollowsFill: Animation { .easeOut(duration: 0.1 * timeScale).delay(0.15 * timeScale) }
     /// Level meters follow the audio within one tick.
     static var meter: Animation { .linear(duration: 0.1 * timeScale) }
 

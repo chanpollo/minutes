@@ -7,6 +7,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private var controller: SPUStandardUpdaterController?
     private var pendingInstall: Timer?
 
+    var checksAutomatically: Bool {
+        get { controller?.updater.automaticallyChecksForUpdates ?? false }
+        set { controller?.updater.automaticallyChecksForUpdates = newValue }
+    }
+
     func start() {
         guard controller == nil, Bundle.main.bundleURL.pathExtension == "app" else { return }
         controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
@@ -22,6 +27,23 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         }
         start()
         controller?.checkForUpdates(sender)
+    }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        try requireIdle()
+    }
+
+    // A call can start while Sparkle is fetching the feed.
+    func updater(_ updater: SPUUpdater, shouldProceedWithUpdate item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
+        try requireIdle()
+    }
+
+    private func requireIdle() throws {
+        if isBusy() {
+            throw NSError(domain: "Minutes.Update", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Finish recording and processing before checking for updates."
+            ])
+        }
     }
 
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,

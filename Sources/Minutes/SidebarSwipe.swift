@@ -388,7 +388,7 @@ struct SwipeSurface<Content: View>: View, Animatable {
     var body: some View {
         content
             .background {
-                if abs(offset) >= 0.5 { Rectangle().fill(fill).background(Color.notesChrome) }
+                if abs(offset) >= 0.5 { Rectangle().fill(fill).background(Color.library) }
             }
             .offset(x: offset)
             .background(alignment: offset > 0 ? .leading : .trailing) {

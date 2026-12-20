@@ -11,9 +11,24 @@ struct SideColumn: View {
         VStack(spacing: 0) {
             SideSwitch(selection: $comments.side, comments: comments.countLabel)
                 .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+                .padding(.top, 16)
+                .padding(.bottom, 14)
             switch comments.side {
+            case .comments where comments.comments.isEmpty && comments.draft == nil:
+                VStack(spacing: 8) {
+                    Image(systemName: "text.bubble")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("No comments yet").font(.headline)
+                    Text("Select text in the summary or transcript and press ⇧⌘K to comment.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(3)
+                        .frame(maxWidth: 218)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 44)
             case .comments:
                 CommentsList(model: comments, tab: tab == .transcript ? .transcript : .summary)
             case .notes:

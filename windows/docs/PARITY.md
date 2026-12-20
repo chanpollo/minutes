@@ -68,6 +68,7 @@ State vocabulary: **built** = implementation exists; **CI tested** = exercised b
 Full parity is **not complete**. These are implementation gaps, not merely unrun PC tests:
 
 - AEC fallback for devices without a hardware/driver AEC APO; process/helper ownership and some app allow-list controls. The implemented policy queries capture effects, requests Communications processing only for speaker/line-out routes advertising AEC, and requests raw processing for other routes. It needs real-device validation.
+- Mac has full-screen Reading, independently collapsible panels and stacked transcript turns and action items in narrow windows. Windows uses fixed side columns.
 - WYSIWYG notes and exact rich-text Markdown parser/serializer, clipboard/drop pictures, inline picture display, resizable/hide notes column, sidebar drag/reorder/swipe, full comment editing and rendered-document anchoring.
 - Recording and serialized processing now use separate gates, with Recording/Queued/Transcribing rows. Real-device overlapping-call validation, dedicated page polish, full Same/New Meeting handoff, discard flow and the complete tray menu/meter animation are still missing.
 - Synced retention/deletion, cloud-folder autodetection and agy account model refresh. Lost-chunk upload status probing, same-group rename safety and model-download resume are implemented and covered by synthetic HTTP contract tests.

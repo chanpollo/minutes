@@ -3,6 +3,24 @@ import Sparkle
 @testable import Minutes
 
 final class AppUpdaterTests: XCTestCase {
+    func testBackgroundCheckWaitsForIdleAndRechecksBeforeOfferingAnUpdate() throws {
+        let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+        let item = try XCTUnwrap(SUAppcastItem(dictionary: ["title": "Test", "sparkle:version": "24",
+            "enclosure": ["url": "https://example.com/update.dmg", "sparkle:version": "24"]]))
+        let gate = AppUpdater()
+        var busy = true
+        gate.isBusy = { busy }
+        XCTAssertTrue(gate.responds(to: #selector(SPUUpdaterDelegate.updater(_:mayPerform:))))
+        XCTAssertTrue(gate.responds(to: #selector(SPUUpdaterDelegate.updater(_:shouldProceedWithUpdate:updateCheck:))))
+        XCTAssertThrowsError(try gate.updater(controller.updater, mayPerform: .updatesInBackground))
+        busy = false
+        XCTAssertNoThrow(try gate.updater(controller.updater, mayPerform: .updatesInBackground))
+        busy = true
+        XCTAssertThrowsError(try gate.updater(controller.updater, shouldProceedWithUpdate: item, updateCheck: .updatesInBackground))
+        busy = false
+        XCTAssertNoThrow(try gate.updater(controller.updater, shouldProceedWithUpdate: item, updateCheck: .updatesInBackground))
+    }
+
     func testInstallationWaitsForActiveWorkAndResumesWhenIdle() {
         let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
         let item = SUAppcastItem(dictionary: ["title": "Test", "sparkle:version": "22",
