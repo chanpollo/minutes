@@ -31,24 +31,24 @@ Minutes turns calls and room conversations into searchable transcripts, summarie
 
 | Platform | Requirements | Available download |
 |---|---|---|
-| **Windows** | Windows 10 build 19041+ or Windows 11 · x64 | [**Download 1.2.0 Setup →**](https://github.com/chanpollo/minutes/releases/download/v1.2.0/Minutes-win-Setup.exe) |
-| **macOS** | macOS 14.2+ · Apple silicon or Intel | [**Download 1.2.0 DMG →**](https://github.com/chanpollo/minutes/releases/download/v1.2.0/Minutes-1.2.0.dmg) |
+| **Windows** | Windows 10 build 19041+ or Windows 11 · x64 | [**Download 1.2.1 Setup →**](https://github.com/chanpollo/minutes/releases/download/v1.2.1/Minutes-win-Setup.exe) |
+| **macOS** | macOS 14.2+ · Apple silicon or Intel | [**Download 1.2.1 DMG →**](https://github.com/chanpollo/minutes/releases/download/v1.2.1/Minutes-1.2.1.dmg) |
 
-Both desktop downloads are available in [Release 1.2.0](https://github.com/chanpollo/minutes/releases/tag/v1.2.0). iPhone and iPad apps are not available.
+Both desktop downloads are available in [Release 1.2.1](https://github.com/chanpollo/minutes/releases/tag/v1.2.1). iPhone and iPad apps are not available.
 
-**Windows release status:** 1.2.0 is available, but recording, calendar, sign-in and sync still need validation on a real Windows PC. Review the [PC testing checklist](windows/docs/TESTING.md) before relying on it for a meeting. Windows ARM and 32-bit downloads are not provided.
+**Windows release status:** 1.2.1 is available, but recording, calendar, sign-in and sync still need validation on a real Windows PC. Review the [PC testing checklist](windows/docs/TESTING.md) before relying on it for a meeting. Windows ARM and 32-bit downloads are not provided.
 
 ## Install
 
 ### Windows installation
 
-1. **Download** [Minutes-win-Setup.exe](https://github.com/chanpollo/minutes/releases/download/v1.2.0/Minutes-win-Setup.exe).
+1. **Download** [Minutes-win-Setup.exe](https://github.com/chanpollo/minutes/releases/download/v1.2.1/Minutes-win-Setup.exe).
 2. **Install:** quit any running copy of Minutes, then open Setup and follow the installer. A .NET SDK or Visual Studio is not required.
 3. **Open Minutes** from the installed shortcut. The app is unsigned, so Windows may show a security warning. Verify the download came from this repository; managed PCs may require IT approval.
 4. **Finish setup:** allow microphone access and wait for speech models to download. Retry with **Download Speech Models** in Settings if needed.
 5. **Try a short recording** before using it in a meeting. For summaries, install and sign in to your preferred provider separately. Google Drive integration needs your own OAuth credentials.
 
-Prefer a portable copy? Download [Minutes-win-Portable.zip](https://github.com/chanpollo/minutes/releases/download/v1.2.0/Minutes-win-Portable.zip), extract the entire folder and keep its files together. Run the app from the extracted package. The old raw `win-x64.zip` remains available but is not the recommended update-enabled package.
+Prefer a portable copy? Download [Minutes-win-Portable.zip](https://github.com/chanpollo/minutes/releases/download/v1.2.1/Minutes-win-Portable.zip), extract the entire folder and keep its files together. Run the app from the extracted package. The old raw `win-x64.zip` remains available but is not the recommended update-enabled package.
 
 Requires Windows 10 version 2004 (build 19041) or later, or Windows 11, on x64. Capturing a specific app's audio requires build 20348 or later; earlier supported builds fall back to whole-system audio. Windows ARM and 32-bit builds are not provided.
 
@@ -56,7 +56,7 @@ Requires Windows 10 version 2004 (build 19041) or later, or Windows 11, on x64. 
 
 **You need:** a Mac running macOS 14.2 or later. The same download works on Apple silicon and Intel. No Xcode or Homebrew is required.
 
-1. **Download** [Minutes-1.2.0.dmg](https://github.com/chanpollo/minutes/releases/download/v1.2.0/Minutes-1.2.0.dmg).
+1. **Download** [Minutes-1.2.1.dmg](https://github.com/chanpollo/minutes/releases/download/v1.2.1/Minutes-1.2.1.dmg).
 2. **Install:** quit any running copy of Minutes, double-click the downloaded DMG, then drag **Minutes** onto **Applications** in the window. Wait for the copy to finish.
 3. **Open:** go to **Finder → Applications** and double-click **Minutes**. You can now eject the Minutes disk image.
 4. **Allow access:** approve microphone and audio capture when asked. Approve screen recording if you want video, and calendar access if you want meeting titles from your calendar.

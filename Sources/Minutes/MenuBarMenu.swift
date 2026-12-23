@@ -43,6 +43,7 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
 
     private let line = MenuStatusLine()
     private lazy var lineView = NSHostingView(rootView: MenuStatusView(line: line))
+    private let statusItem = NSMenuItem()
     private var timer: Timer?
     /// The items that start or stop a recording, for the shortcut shown on one of them.
     private var recordItems: [NSMenuItem] = []
@@ -52,6 +53,8 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
         super.init()
         menu.delegate = self
         menu.autoenablesItems = false
+        // Keep one owner. Releasing an old menu item detaches its view even after reassignment.
+        statusItem.view = lineView
     }
 
     func rebuild(
@@ -59,13 +62,11 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
         briefing: BriefingMenuEntry? = nil, muted: Bool = false
     ) {
         menu.removeAllItems()
+        line.muted = recording && muted
         update()
-        let status = NSMenuItem()
-        status.view = lineView
-        menu.addItem(status)
+        menu.addItem(statusItem)
 
         self.recording = recording
-        line.muted = recording && muted
         recordItems = recording
             ? [item("Stop Recording", #selector(stopRecording))]
             : Self.startItems(target: self, action: #selector(record(_:)))
@@ -106,6 +107,8 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
 
     private func apply(smooth: Bool) {
         guard line.apply(status(), smooth: smooth) else { return }
+        // SwiftUI can still report the previous rows' height until the next layout pass.
+        lineView.layoutSubtreeIfNeeded()
         let size = lineView.fittingSize
         if lineView.frame.size != size { lineView.setFrameSize(NSSize(width: MenuStatusView.width, height: size.height)) }
     }

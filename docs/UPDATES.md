@@ -2,7 +2,7 @@
 
 ## User flow
 
-On 1.1.x, use **Minutes → Check for Updates…** on Mac or **Check for Updates** in the Windows toolbar to get 1.2.0. Versions up to 1.0.0 and the old Windows raw ZIP require a manual installation. Use the Mac DMG, Windows Setup or the Velopack portable package.
+On 1.1.x, use **Minutes → Check for Updates…** on Mac or **Check for Updates** in the Windows toolbar to get the latest stable release. Versions up to 1.0.0 and the old Windows raw ZIP require a manual installation. Use the Mac DMG, Windows Setup or the Velopack portable package.
 
 From 1.2.0, both desktop apps check GitHub for newer stable releases during idle time. Turn off **Check for updates automatically** in Settings to check manually only. No meeting files are sent for update checks.
 

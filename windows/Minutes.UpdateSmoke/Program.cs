@@ -13,7 +13,7 @@ try
         File.WriteAllText(args[2], $"Reminder, upgrade to {args[3]}, relaunch and no-update checks passed");
         return 0;
     }
-    if (manager.CurrentVersion?.ToString() != "1.1.1") throw new Exception("Wrong baseline version");
+    if (manager.CurrentVersion?.ToString() != "1.2.0") throw new Exception("Wrong baseline version");
     string? offered = null;
     await new UpdateReminder().CheckAsync(DateTimeOffset.UtcNow, () => true,
         async () => (await manager.CheckForUpdatesAsync())?.TargetFullRelease.Version.ToString(), version => offered = version);

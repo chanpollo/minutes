@@ -2,6 +2,11 @@
 
 Newest first. One heading per build: `## <version> (<build>) — <date>`. build.sh copies this file into the app; About Minutes reads it.
 
+## 1.2.1 (24) — 2026-12-23
+- On Mac, the recording timer and both audio meters stay visible when you open the menu bar menu, including after you mute or unmute the microphone.
+- The menu now makes room for both meters on the first open and returns to its compact height when recording ends.
+- Windows packages use the same release number for the shared update feed. Recording behaviour is unchanged on both platforms.
+
 ## 1.2.0 (23) — 2026-12-20
 - On Mac, click Reading or press ⇧⌘R to read a meeting or note in full screen. Esc restores your previous layout.
 - Hide the library and notes separately, search with ⌘F and see more of long meeting titles. Narrow Mac windows stack transcript turns and action items.

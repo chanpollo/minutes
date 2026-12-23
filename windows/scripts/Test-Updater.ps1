@@ -8,7 +8,7 @@ $result = Join-Path $root 'result.txt'
 $target = (Get-Content windows/VERSION -Raw).Trim()
 dotnet publish windows/Minutes.UpdateSmoke/Minutes.UpdateSmoke.csproj -c Release -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'Smoke host publish failed' }
-& $Vpk pack --packId MinutesUpdateSmoke --packVersion 1.1.1 --packDir $publish --mainExe Minutes.UpdateSmoke.exe --outputDir $releases
+& $Vpk pack --packId MinutesUpdateSmoke --packVersion 1.2.0 --packDir $publish --mainExe Minutes.UpdateSmoke.exe --outputDir $releases
 if ($LASTEXITCODE -ne 0) { throw 'Baseline package failed' }
 Expand-Archive (Join-Path $releases 'MinutesUpdateSmoke-win-Portable.zip') $installed
 & $Vpk pack --packId MinutesUpdateSmoke --packVersion $target --packDir $publish --mainExe Minutes.UpdateSmoke.exe --outputDir $releases
