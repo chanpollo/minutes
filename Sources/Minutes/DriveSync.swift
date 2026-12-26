@@ -933,7 +933,13 @@ extension DriveSync {
         private var connections: [ObjectIdentifier: NWConnection] = [:]
         private var completion: ((Result<String, Error>) -> Void)?
 
-        init(state: String) { self.state = state }
+        private let callbackPath: String
+        private let returnQuery: Bool
+        init(state: String, callbackPath: String = "/", returnQuery: Bool = false) {
+            self.state = state
+            self.callbackPath = callbackPath
+            self.returnQuery = returnQuery
+        }
 
         func start(timeout: TimeInterval, ready: @escaping (UInt16) -> Void, completion: @escaping (Result<String, Error>) -> Void) {
             queue.async { [self] in
@@ -1011,11 +1017,14 @@ extension DriveSync {
             let query = Dictionary((url?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
             var result: Result<String, Error>?
             let reply: (code: Int, text: String)
-            if url?.path != "/" {
+            if url?.path != callbackPath || !head.hasPrefix("GET /") {
                 reply = (404, "Not found")
             } else if query["state"] != state {
                 // Not this sign-in (stale tab or another page); keep waiting for the real redirect.
                 reply = (400, "This sign-in link is out of date. Use Connect in Minutes again.")
+            } else if returnQuery {
+                reply = (200, "Return to Minutes to finish signing in. You can close this tab.")
+                result = .success(target)
             } else if let code = query["code"], !code.isEmpty {
                 reply = (200, "Minutes is connected. You can close this tab.")
                 result = .success(code)
@@ -1027,7 +1036,7 @@ extension DriveSync {
             let body = Data((reply.text + "\n").utf8)
             let status = [200: "OK", 400: "Bad Request"][reply.code] ?? "Not Found"
             let headers = "HTTP/1.1 \(reply.code) \(status)\r\nContent-Type: text/plain; charset=utf-8\r\n"
-                + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                + "Content-Length: \(body.count)\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(headers.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
             if let result { finish(result, replying: connection) }
         }

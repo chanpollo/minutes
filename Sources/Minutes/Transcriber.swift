@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 struct TranscriptionError: LocalizedError {
     let message: String
@@ -40,9 +41,14 @@ enum Transcriber {
     /// whisper-cli's arguments for one track: a segment per token (`-ml 1 -ojf`) so each gets its own time, VAD so
     /// nothing is invented over silence, `--suppress-nst` against non-speech tokens. `maxContext` 0 is the second pass
     /// over a looping stretch, where the context carried between windows is what keeps the loop going.
-    static func whisperArgs(audio: URL, output: URL, language: String, maxContext: Int = -1, vad: Bool) -> [String] {
+    static func whisperArgs(audio: URL, output: URL, language: String, maxContext: Int = -1, vad: Bool, vocabulary: String = "", live: Bool = false, reference: String = "") -> [String] {
         var args = ["-m", model.path, "-f", audio.path, "-l", language, "-ml", "1", "-mc", String(maxContext), "-ojf",
                     "-of", output.path, "-np", "-pp", "--suppress-nst"]
+        if live { args += ["-bs", "1", "-bo", "1", "-nf"] }
+        if let prompt = PersonalDictionary.speechHint(vocabulary, language: language, reference: reference) {
+            args += ["--prompt", prompt]
+            if !live { args.append("--carry-initial-prompt") }
+        }
         if vad { args += ["--vad", "-vm", vadModel.path] }
         return args
     }
@@ -61,8 +67,18 @@ enum Transcriber {
     static func transcribe(
         folder: URL, title: String, startedAt: Date, id: String? = nil, progress: ((Double) -> Void)? = nil
     ) throws -> URL {
-        guard let whisper = Tools.whisper() else { throw TranscriptionError(message: "whisper-cli not found; run setup.sh") }
-        guard FileManager.default.fileExists(atPath: model.path) else {
+        let provider = Settings.transcriptionProvider
+        guard ["local", "api", "remote"].contains(provider) else { throw TranscriptionError(message: "Unknown transcription provider") }
+        let remote = provider == "local" ? nil : HTTPModelProfile.load("asr-" + provider)
+        if let remote {
+            try remote.validate()
+            guard let metadata = Workspace.readMeta(folder) else { throw TranscriptionError(message: "Remote transcription requires valid meeting metadata. Choose Local for legacy recordings.") }
+            guard metadata.confidential != true else { throw TranscriptionError(message: "Confidential meetings cannot be uploaded for transcription. Choose Local transcription.") }
+        }
+        let key = remote?.key("asr-" + provider)
+        let whisper = Tools.whisper() ?? ""
+        if remote == nil && whisper.isEmpty { throw TranscriptionError(message: "whisper-cli not found; run setup.sh") }
+        if remote == nil && !FileManager.default.fileExists(atPath: model.path) {
             throw TranscriptionError(
                 message: "Speech model missing; choose Download Speech Models… in the Minutes menu", needsModels: true)
         }
@@ -86,14 +102,18 @@ enum Transcriber {
         }
         let seconds = tracks.map { AudioTracks.seconds($0.audio) }
         let meter = ProgressMeter(steps: zip(tracks, seconds).flatMap { track, length in
-            [length] + (track.separate && Diarizer.isEnabled && Diarizer.isAvailable ? [length * Diarizer.relativeCost] : [])
+            [length] + (track.separate && remote?.timestamped != false && Diarizer.isEnabled && Diarizer.isAvailable ? [length * Diarizer.relativeCost] : [])
         }, report: progress)
 
         var perTrack: [[Line]] = []
         var retried: [[(from: TimeInterval, to: TimeInterval)]] = []
         for (track, length) in zip(tracks, seconds) {
-            let done = try transcribe(track.audio, seconds: length, whisper: whisper, separate: track.separate, meter: meter,
-                                      speaker: track.speaker)
+            let done = try transcribe(track.audio, seconds: length, whisper: whisper, remote: remote, key: key, separate: track.separate, meter: meter,
+                                      speaker: track.speaker, canUpload: {
+                                          FileManager.default.fileExists(atPath: current().path) && Workspace.readMeta(current()).map { $0.confidential != true } == true
+                                            && Settings.transcriptionProvider == provider
+                                            && HTTPModelProfile.load("asr-" + provider) == remote
+                                      })
             perTrack.append(done.lines)
             retried.append(done.retried)
         }
@@ -191,7 +211,7 @@ enum Transcriber {
     /// The track's lines, cleaned, with the voice heard in each when it holds more than one, and the stretches
     /// decoded a second time.
     private static func transcribe(
-        _ audio: URL, seconds: TimeInterval, whisper: String, separate: Bool, meter: ProgressMeter, speaker: String
+        _ audio: URL, seconds: TimeInterval, whisper: String, remote: HTTPModelProfile?, key: String?, separate: Bool, meter: ProgressMeter, speaker: String, canUpload: () -> Bool
     ) throws -> (lines: [Line], retried: [(from: TimeInterval, to: TimeInterval)]) {
         guard seconds >= 1 else {
             meter.next()
@@ -200,17 +220,34 @@ enum Transcriber {
         }
 
         let base = audio.deletingPathExtension()
-        let json = try runWhisper(whisper, audio: audio, output: base, maxContext: -1, progress: meter.update)
+        var external: [Line]? = nil
+        if let remote {
+            external = []
+            let format = try AVAudioFile(forReading: audio).fileFormat
+            let step = min(180, 20_000_000 / (format.sampleRate * Double(format.channelCount) * 2))
+            for offset in stride(from: 0.0, to: seconds, by: step) {
+                guard canUpload() else { throw TranscriptionError(message: "Remote transcription stopped: the meeting or connection permission changed.") }
+                let duration = min(step, seconds - offset)
+                let chunk = base.appendingPathExtension("upload.wav")
+                defer { try? FileManager.default.removeItem(at: chunk) }
+                try AudioTracks.slice(audio, from: offset, to: offset + duration, into: chunk)
+                external! += try HTTPModelClient().transcribe(remote, key: key, wav: chunk, language: language, offset: offset, duration: duration)
+                meter.update((offset + duration) / seconds)
+            }
+        }
+        let json = remote == nil ? try runWhisper(whisper, audio: audio, output: base, maxContext: -1, progress: meter.update) : Data()
         meter.next()
 
-        let raw = separate ? voices(audio, meter: meter) : nil
+        let raw = separate && remote?.timestamped != false ? voices(audio, meter: meter) : nil
         let found = raw.map {
             speaker == "Me" ? Diarizer.absorb($0, maxSeconds: Diarizer.roomAbsorbSeconds, share: Diarizer.roomAbsorbShare)
                             : Diarizer.absorb($0)
         }
         let segments = found.flatMap { Set($0.map(\.speaker)).count > 1 ? $0 : nil } ?? []
         let speakerAt = segments.isEmpty ? nil : { (time: TimeInterval) in Diarizer.speaker(at: time, in: segments) }
-        let lines = voiced(try parseJSON(json, speakerAt: speakerAt), segments: segments)
+        let parsed = try external ?? parseJSON(json, speakerAt: speakerAt)
+        let lines = voiced(parsed, segments: segments)
+        if remote != nil { return (TranscriptCleaner.clean(lines).lines, []) }
 
         // A looping stretch is decoded once more on its own, without the context that kept the loop going.
         let cleaned = TranscriptCleaner.clean(lines) { from, to in
@@ -248,7 +285,8 @@ enum Transcriber {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: whisper)
         process.arguments = whisperArgs(audio: audio, output: output, language: language, maxContext: maxContext,
-                                        vad: FileManager.default.fileExists(atPath: vadModel.path))
+                                        vad: FileManager.default.fileExists(atPath: vadModel.path),
+                                        vocabulary: UserDefaults.standard.string(forKey: "personalDictionary") ?? "")
         let stderr = Pipe()
         process.standardError = stderr
         process.standardOutput = FileHandle.nullDevice

@@ -8,14 +8,27 @@ namespace Minutes.Core;
 public sealed class SummaryService : IDisposable
 {
     private static readonly string[] OffFeatures = ["shell_tool", "unified_exec", "apps", "plugins", "memories", "multi_agent", "image_generation", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks", "goals", "view_image", "tool_suggest", "skill_search", "sleep_tool"];
+    public Func<string, ITokenStore>? AccountStore { get; init; }
     private readonly string workDir;
     private readonly Func<string, string?> tool;
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(20) };
     private Process? ollama;
-    public SummaryService(string support, Func<string, string?>? tool = null) { workDir = Path.Combine(support, "summary-cwd"); this.tool = tool ?? (name => ToolProcess.Find(name)); }
-    public async Task<string> RunAsync(SummaryModel model, string system, string input, CancellationToken cancel = default)
+    private readonly Func<string, (HttpModelProfile Profile, string? Key)>? connection;
+    public SummaryService(string support, Func<string, string?>? tool = null, Func<string, (HttpModelProfile Profile, string? Key)>? connection = null) { workDir = Path.Combine(support, "summary-cwd"); this.tool = tool ?? (name => ToolProcess.Find(name)); this.connection = connection; }
+    public async Task<string> RunAsync(SummaryModel model, string system, string input, CancellationToken cancel = default, object? liveSchema = null)
     {
-        if (model.Provider == "ollama") return await OllamaAsync(model, system, input, cancel);
+        if (model.Provider is "openrouter" or "chatgpt")
+        {
+            using var account = new BrowserAI(AccountStore?.Invoke(model.Provider) ?? throw new IOException("Open AI Setup to sign in."));
+            return await account.RunAsync(model, system, input, cancel);
+        }
+        if (model.Provider is "api" or "remote")
+        {
+            var configured = connection?.Invoke("summary-" + model.Provider) ?? throw new IOException("Configure the API/Remote summary connection first.");
+            using var client = new HttpModelClient();
+            return await client.ChatAsync(configured.Profile, configured.Key, system, input, model.Name, cancel);
+        }
+        if (model.Provider == "ollama") return await OllamaAsync(model, system, input, cancel, liveSchema);
         var exe = tool(model.Provider) ?? throw new IOException($"{model.Provider} CLI not found");
         if (model.Provider == "claude")
         {
@@ -60,9 +73,8 @@ public sealed class SummaryService : IDisposable
         }
         finally { Directory.Delete(scratch, true); }
     }
-    private async Task<string> OllamaAsync(SummaryModel model, string system, string input, CancellationToken cancel)
+    private async Task<string> LocalEndpointAsync(CancellationToken cancel)
     {
-        if (model.Name.Length == 0) throw new IOException("No Ollama model chosen");
         const string endpoint = "http://127.0.0.1:21434";
         async Task<bool> Reachable() { try { using var t = CancellationTokenSource.CreateLinkedTokenSource(cancel); t.CancelAfter(1000); using var r = await http.GetAsync(endpoint + "/api/version", t.Token); return r.IsSuccessStatusCode; } catch (HttpRequestException) { return false; } catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return false; } }
         if (!await Reachable())
@@ -74,6 +86,28 @@ public sealed class SummaryService : IDisposable
             var ready = false; for (var i = 0; i < 40; i++) { if (await Reachable()) { ready = true; break; } await Task.Delay(500, cancel); }
             if (!ready) throw new IOException("Ollama did not start on port 21434");
         }
+        return endpoint;
+    }
+
+    public async Task PreloadAsync(SummaryModel model, CancellationToken cancel)
+    {
+        if (model.Provider != "ollama" || model.Name.Length == 0) return;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var endpoint = await LocalEndpointAsync(timeout.Token);
+            using var response = await http.PostAsJsonAsync(endpoint + "/api/generate", new {
+                model = model.Name, stream = false, keep_alive = "2m", options = new { num_ctx = 8192 }
+            }, timeout.Token);
+        }
+        catch (Exception) { /* Best effort. The regular request reports provider errors. */ }
+    }
+
+    private async Task<string> OllamaAsync(SummaryModel model, string system, string input, CancellationToken cancel, object? liveSchema)
+    {
+        if (model.Name.Length == 0) throw new IOException("No Ollama model chosen");
+        var endpoint = await LocalEndpointAsync(cancel);
         var limit = 8192;
         using (var show = await http.PostAsJsonAsync(endpoint + "/api/show", new { model = model.Name }, cancel))
         {
@@ -82,7 +116,13 @@ public sealed class SummaryService : IDisposable
         }
         var needed = (system.EnumerateRunes().Count() + input.EnumerateRunes().Count()) / 2 + 4096;
         var window = Math.Min(limit, Math.Max(8192, (needed + 4095) / 4096 * 4096));
-        using var response = await http.PostAsJsonAsync(endpoint + "/api/chat", new { model = model.Name, stream = false, keep_alive = "2m", options = new { num_ctx = window, temperature = .2 }, messages = new[] { new { role = "system", content = system }, new { role = "user", content = input } } }, cancel);
+        var body = new Dictionary<string, object> {
+            ["model"] = model.Name, ["stream"] = false, ["keep_alive"] = "2m",
+            ["options"] = new { num_ctx = window, temperature = liveSchema != null ? 0.0 : .2 },
+            ["messages"] = new[] { new { role = "system", content = system }, new { role = "user", content = input } }
+        };
+        if (liveSchema != null) body["format"] = liveSchema;
+        using var response = await http.PostAsJsonAsync(endpoint + "/api/chat", body, cancel);
         response.EnsureSuccessStatusCode(); using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
         if (result.RootElement.TryGetProperty("prompt_eval_count", out var read) && read.GetInt32() >= window - 16) throw new IOException("The transcript is longer than this model can read at once");
         return Regex.Replace(result.RootElement.GetProperty("message").GetProperty("content").GetString() ?? "", @"<think>[\s\S]*?</think>", "");

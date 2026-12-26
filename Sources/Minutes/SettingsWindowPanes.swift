@@ -9,6 +9,7 @@ struct SettingsRootView: View {
             switch model.pane {
             case .recording: RecordingPane(model: model)
             case .summary: SummaryPane(model: model)
+            case .connections: HTTPModelsPane(model: model)
             case .storage: StoragePane(model: model)
             case .sync: SyncPane(model: model.sync)
             }
@@ -420,11 +421,23 @@ private struct SummaryPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Legend(text: "Summarise with")
+            HStack {
+                Legend(text: "Summarise with")
+                Spacer()
+                if model.provider == .chatgpt || model.provider == .openrouter { Text(model.provider.engine?.name ?? "") }
+                Button("AI & recording setup…") { AISetupWindow.shared.show() }
+            }
             card(.claude, name: "Claude Code", detail: "Uses your Claude subscription through claude -p")
             card(.codex, name: "Codex", detail: "Uses your ChatGPT subscription through codex exec")
             card(.agy, name: "Antigravity", detail: "Uses Gemini on your Google sign-in through agy -p")
             card(.ollama, name: "Ollama", detail: "Runs a model you pulled on this Mac. Nothing is sent.")
+            HStack(spacing: 10) {
+                Text("API & Remote").font(.system(size: 12))
+                Button(model.provider == .api ? "API selected" : "Use API") { model.provider = .api }
+                Button(model.provider == .remote ? "Remote selected" : "Use Remote") { model.provider = .remote }
+                Button("Configure…") { SettingsWindowController.shared.show(pane: .connections) }
+            }.padding(.vertical, 4)
+
             ProviderCard(
                 name: "Off", detail: "Transcript only. Nothing is sent for a summary.",
                 status: nil, good: false, selected: model.provider == .off

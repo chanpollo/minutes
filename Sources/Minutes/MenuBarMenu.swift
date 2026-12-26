@@ -34,6 +34,7 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
         var downloadModels: () -> Void = {}
         var playBriefing: () -> Void = {}
         var mute: () -> Void = {}
+        var live: () -> Void = {}
     }
 
     let menu = NSMenu()
@@ -76,6 +77,7 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
             let mute = item("Mute Microphone", #selector(toggleMute))
             mute.state = muted ? .on : .off
             menu.addItem(mute)
+            menu.addItem(item("Live Assist…", #selector(liveAssist)))
             menu.addItem(item("Discard Recording…", #selector(discard)))
         }
         if canDownloadModels { menu.addItem(item("Download Speech Models…", #selector(downloadModels))) }
@@ -157,6 +159,7 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
         guard let mode = (sender.representedObject as? String).flatMap(RecordMode.init(rawValue:)) else { return }
         actions.record(mode)
     }
+    @objc private func liveAssist() { actions.live() }
     @objc private func stopRecording() { actions.stop() }
     @objc private func discard() { actions.discard() }
     @objc private func openNotes() { actions.openNotes() }

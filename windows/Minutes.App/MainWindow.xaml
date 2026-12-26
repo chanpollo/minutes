@@ -9,6 +9,8 @@
       <AppBarButton Label="New Note" Icon="Add" Click="NewNote_Click"/>
       <AppBarButton Label="Summarise" Icon="Edit" Click="Summarise_Click"/>
       <AppBarButton x:Name="UpdateButton" Label="Check for Updates" Icon="Download" Click="Update_Click"/>
+      <AppBarButton x:Name="LiveButton" Label="Live Assist" Icon="Comment" Click="Live_Click" IsEnabled="False"/>
+      <AppBarButton Label="AI Setup" Icon="Contact" Click="Setup_Click"/>
       <AppBarButton Label="Settings" Icon="Setting" Click="Settings_Click"/>
     </CommandBar>
     <StackPanel Grid.Row="1" Grid.ColumnSpan="3">

@@ -23,7 +23,7 @@ public partial class App : Application
                     {
                         var modelIndex = Array.IndexOf(arguments, "--model");
                         var model = modelIndex >= 0 && modelIndex + 1 < arguments.Length ? SummaryModel.Parse(arguments[modelIndex + 1]) : new SummaryModel(settings.SummaryProvider, settings.SummaryModel);
-                        using var service = new SummaryService(AppSettings.Support, settings.FindTool); await service.SummarizeAsync(folder, model, settings.SummaryLanguage, settings.SummaryProvider == "off");
+                        using var service = new SummaryService(AppSettings.Support, settings.FindTool, settings.Connection) { AccountStore = AppSettings.AccountStore }; await service.SummarizeAsync(folder, model, settings.SummaryLanguage, settings.SummaryProvider == "off");
                     }
                 }
                 Environment.Exit(0);

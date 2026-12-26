@@ -2,6 +2,14 @@
 
 Newest first. One heading per build: `## <version> (<build>) — <date>`. build.sh copies this file into the app; About Minutes reads it.
 
+## 1.3.0 (29) — 2026-12-26
+- Start with AI Setup. Connect an eligible ChatGPT plan in your browser, paste a one-time OpenRouter code, use installed tools or choose transcript only.
+- A floating Live Assist window appears when recording starts. Choose Start Live Assist to see a running summary and a suggested reply. Type your own question or use the latest speech. Nothing is posted to the call.
+- Choose Interviewer for follow-up questions or Presenter for short audience answers. Paste role topics or slide facts before starting.
+- Live Assist shares one Whisper process between audio tracks. Thai technical hints and reusable dictionary entries help with spelling.
+- Check the microphone and add spelling hints for local Whisper in AI Setup.
+- Configure optional API and remote transcription and summary services separately. Local transcription remains the default.
+
 ## 1.2.1 (24) — 2026-12-23
 - On Mac, the recording timer and both audio meters stay visible when you open the menu bar menu, including after you mute or unmute the microphone.
 - The menu now makes room for both meters on the first open and returns to its compact height when recording ends.

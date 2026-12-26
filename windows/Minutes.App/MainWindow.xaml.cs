@@ -45,9 +45,9 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent(); Title = "Minutes";
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 860));
-        workspace = new(settings.WorkspacePath); summaries = new(AppSettings.Support, settings.FindTool);
+        workspace = new(settings.WorkspacePath); summaries = new(AppSettings.Support, settings.FindTool, settings.Connection) { AccountStore = AppSettings.AccountStore };
         desktop = new(this, () => Activate(), () => { if (recorder.IsRecording) Stop_Click(this, new RoutedEventArgs()); else Record_Click(this, new RoutedEventArgs()); }, () => Stop_Click(this, new RoutedEventArgs()), () => NewNote_Click(this, new RoutedEventArgs()), () => Settings_Click(this, new RoutedEventArgs()), () => !recorder.IsRecording && jobs.CurrentCount == 1 && captureActions.CurrentCount == 1, mode => { if (recorder.IsRecording) return; settings.RecordMode = mode; promptedMode = mode; settings.Save(); RecordButton.Label = mode == "screen" ? "Record Screen" : "Record Voice"; Record_Click(this, new()); });
-        Closed += (_, _) => { closed = true; reminderTimer.Stop(); desktop.Dispose(); recorder.Dispose(); summaries.Dispose(); googleHttp.Dispose(); maintenance.Stop(); micPoll.Stop(); syncDebounce.Stop(); Player.MediaPlayer?.Dispose(); };
+        Closed += (_, _) => { closed = true; StopLive(); reminderTimer.Stop(); desktop.Dispose(); recorder.Dispose(); summaries.Dispose(); googleHttp.Dispose(); maintenance.Stop(); micPoll.Stop(); syncDebounce.Stop(); Player.MediaPlayer?.Dispose(); };
         var newNoteKey = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.N, Modifiers = Windows.System.VirtualKeyModifiers.Control }; newNoteKey.Invoked += (_, e) => { NewNote_Click(this, new()); e.Handled = true; }; ((FrameworkElement)Content).KeyboardAccelerators.Add(newNoteKey);
         RecordButton.Label = settings.RecordMode == "screen" ? "Record Screen" : "Record Voice"; Refresh(); Status.Message = "Waiting for a meeting";
         syncDebounce.Tick += async (_, _) =>
@@ -65,6 +65,8 @@ public sealed partial class MainWindow : Window
     private async Task StartupAsync()
     {
         if (started) return; started = true;
+        if (AppSettings.FirstLaunch) await ShowSetupAsync(first: true);
+        if (closed) return;
         await RunJob(async () =>
         {
             var staging = Path.Combine(AppSettings.Support, "Recording");
@@ -193,6 +195,7 @@ public sealed partial class MainWindow : Window
         {
             var meta = workspace.Update(meeting.Folder, m => { m.Confidential = Confidential.IsChecked == true; m.SentAnyway = null; });
             if (selected?.Meta.Id == meta.Id) selected = new(meeting.Folder, meta);
+            if (meta.Confidential == true && Path.GetFileName(recordingFolder) == meta.Id) StopLive();
             if (meta.Confidential == true) await WithdrawAsync(new(meeting.Folder, meta)); Status.Message = "Confidential setting saved";
         }
         catch (Exception ex) { Status.Message = "Confidential setting saved; withdrawal needs attention: " + ex.Message; Status.Severity = InfoBarSeverity.Error; }
@@ -242,6 +245,7 @@ public sealed partial class MainWindow : Window
     }
     private async void Record_Click(object sender, RoutedEventArgs e)
     {
+        if (setupOpen) return;
         if (recorder.IsRecording) return;
         VideoRecorder? pickedVideo = null;
         var mode = promptedCall == null ? settings.RecordMode : promptedMode ?? settings.AppModes.GetValueOrDefault(promptedCall.Owner) ?? "screen";
@@ -264,7 +268,7 @@ public sealed partial class MainWindow : Window
             promptedTitle = null; promptedMode = null; recordingVideoError = null;
             var folder = Path.Combine(AppSettings.Support, "Recording", meta.Id); if (Directory.Exists(folder)) throw new IOException("An unfinished recording with this identity exists. Recover it before recording again.");
             Directory.CreateDirectory(folder); Workspace.WriteMeta(folder, meta); var scope = await recorder.StartAsync(folder, promptedCall?.ProcessId); recordingCall = promptedCall; promptedCall = null; detector.RecordingStarted(); recordingFolder = folder; recordingScope = scope;
-            titleFolder = folder; desktop.SetRecording(true); video = pickedVideo;
+            titleFolder = folder; LiveButton.IsEnabled = true; desktop.SetRecording(true); video = pickedVideo;
             if (video != null)
             {
                 try { await video.StartAsync(folder, recorder.RecordingClock); meta.VideoOffset = video.Offset; Workspace.WriteMeta(folder, meta); }
@@ -273,6 +277,7 @@ public sealed partial class MainWindow : Window
             Player.IsEnabled = false;
             RecordButton.IsEnabled = false; StopButton.IsEnabled = MuteButton.IsEnabled = true; Show(new(meta.Note == true ? workspace.Find(meta.Id)?.Folder ?? folder : folder, meta)); Status.Message = "Recording · Microphone and " + scope;
         }, "Recording · Microphone and whole-system audio");
+        if (titleFolder != null && titleFolder == recordingFolder) ShowLivePanel(automatic: true);
         if (titleFolder != null && note == null && !automatic) _ = AskRecordingTitleAsync(titleFolder, mode);
     }
     private async Task AskRecordingTitleAsync(string folder, string mode)
@@ -290,6 +295,7 @@ public sealed partial class MainWindow : Window
             var text = string.IsNullOrWhiteSpace(title.Text) ? "Meeting" : title.Text.Trim();
             var chosen = picker.SelectedIndex > 0 ? events[picker.SelectedIndex - 1] : null; if (chosen != null && Workspace.CleanTitle(text) != Workspace.CleanTitle(chosen.Title)) chosen = null;
             var changed = workspace.Update(current, m => { m.Title = text; m.Attendees = chosen?.Attendees; if (chosen != null) { m.EventPicked = true; if (settings.ConfidentialExternal && chosen.HasExternal) m.Confidential = true; } });
+            if (changed.Confidential == true && recordingFolder == folder) StopLive();
             if (selected?.Meta.Id == meta.Id) Show(new(current, changed)); Refresh();
         }
         var dialog = new ContentDialog { Title = "Recording", Content = panel, PrimaryButtonText = "Done", SecondaryButtonText = "Stop", XamlRoot = Content.XamlRoot }; recordingTitleDialog = dialog; applyRecordingTitle = Apply;
@@ -301,6 +307,7 @@ public sealed partial class MainWindow : Window
     private async void Stop_Click(object sender, RoutedEventArgs e)
     {
         if (!recorder.IsRecording || recordingFolder == null) return;
+        LiveButton.IsEnabled = false; StopLive();
         applyRecordingTitle?.Invoke(); applyRecordingTitle = null; recordingTitleDialog?.Hide(); recordingTitleDialog = null;
         string? completedFolder = null; string? failure = null;
         await RunCaptureAction(async () =>
@@ -432,6 +439,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task PollCallsAsync()
     {
+        if (setupOpen) return;
         if (polling) return; polling = true;
         try
         {
@@ -558,16 +566,16 @@ public sealed partial class MainWindow : Window
         TextBox Text(string header, string value) { var box = new TextBox { Header = header, Text = value }; panel.Children.Add(box); return box; }
         ComboBox Choice(string header, string[] values, string value) { var box = new ComboBox { Header = header, ItemsSource = values, SelectedItem = value, HorizontalAlignment = HorizontalAlignment.Stretch }; panel.Children.Add(box); return box; }
         var workspaceBox = Text("Workspace", settings.WorkspacePath);
-        var provider = Choice("Summary provider", ["claude", "codex", "agy", "ollama", "off"], settings.SummaryProvider);
+        var provider = Choice("Summary provider", new[] { "claude", "codex", "agy", "ollama", "api", "remote", "off" }.Concat(settings.AccountModels.Keys.Where(k => k is "chatgpt" or "openrouter")).ToArray(), settings.SummaryProvider);
         var model = Text("Model (blank uses the provider default)", settings.SummaryModel);
         var toolPath = Text("CLI executable path (optional)", settings.ToolPaths.GetValueOrDefault(settings.SummaryProvider) ?? "");
-        var choices = new ComboBox { Header = "Available models", ItemsSource = ModelCatalog.Models(settings.SummaryProvider), HorizontalAlignment = HorizontalAlignment.Stretch }; panel.Children.Add(choices); choices.SelectionChanged += (_, _) => { if (choices.SelectedItem is string slug) model.Text = slug; };
+        var choices = new ComboBox { Header = "Available models", ItemsSource = settings.Choices(settings.SummaryProvider), HorizontalAlignment = HorizontalAlignment.Stretch }; panel.Children.Add(choices); choices.SelectionChanged += (_, _) => { if (choices.SelectedItem is string slug) model.Text = slug; };
         var previousProvider = settings.SummaryProvider;
         provider.SelectionChanged += (_, _) =>
         {
             settings.ProviderModels[previousProvider] = model.Text;
             if (!string.IsNullOrWhiteSpace(toolPath.Text)) settings.ToolPaths[previousProvider] = toolPath.Text; else settings.ToolPaths.Remove(previousProvider);
-            var current = provider.SelectedItem?.ToString() ?? "off"; previousProvider = current; choices.ItemsSource = ModelCatalog.Models(current); model.Text = settings.ProviderModels.GetValueOrDefault(current) ?? ModelCatalog.Models(current).FirstOrDefault() ?? ""; toolPath.Text = settings.ToolPaths.GetValueOrDefault(current) ?? "";
+            var current = provider.SelectedItem?.ToString() ?? "off"; previousProvider = current; choices.ItemsSource = settings.Choices(current); model.Text = settings.ProviderModels.GetValueOrDefault(current) ?? settings.Choices(current).FirstOrDefault() ?? ""; toolPath.Text = settings.ToolPaths.GetValueOrDefault(current) ?? "";
         };
         var language = Choice("Summary language", ["thai", "english", "meeting"], settings.SummaryLanguage);
         CheckBox Toggle(string label, bool value) { var control = new CheckBox { Content = label, IsChecked = value }; panel.Children.Add(control); return control; }
@@ -580,7 +588,59 @@ public sealed partial class MainWindow : Window
         var mode = Choice("Default recording mode", ["screen", "voice"], settings.RecordMode);
         var quality = Choice("Video quality", ["smaller", "balanced", "best"], settings.VideoQuality);
         var speech = Choice("Spoken language", ["th", "en", "auto"], settings.SpeechLanguage);
-        var signin = new Button { Content = "Sign In…" }; signin.Click += (_, _) => { try { if (provider.SelectedItem is string p) { if (!string.IsNullOrWhiteSpace(toolPath.Text)) settings.ToolPaths[p] = toolPath.Text; else settings.ToolPaths.Remove(p); } DesktopIntegration.SignIn(provider.SelectedItem?.ToString() ?? "claude", settings); } catch (Exception ex) { Status.Message = ex.Message; } }; panel.Children.Add(signin);
+
+        var transcriptionProvider = Choice("Transcription engine", ["local", "api", "remote"], settings.TranscriptionProvider);
+        panel.Children.Add(new TextBlock { Text = "API & Remote · OpenAI-compatible connections. URLs must use HTTPS (HTTP is allowed on localhost). Provider charges may apply.", TextWrapping = TextWrapping.Wrap });
+        var connectionDrafts = new Dictionary<string, HttpModelProfile>(settings.HttpModels);
+        var pendingKeys = new Dictionary<string, string>();
+        var connectionChoice = Choice("Connection", ["summary-api", "summary-remote", "asr-api", "asr-remote"], "summary-api");
+        var endpointBox = Text("Base URL (include /v1 when required)", "");
+        var remoteModel = Text("Model ID", "");
+        var remoteKey = new PasswordBox { Header = "API key (blank keeps the saved key for this URL)" }; panel.Children.Add(remoteKey);
+        var timestamped = Toggle("ASR: request timestamped segments (verbose_json)", true);
+        var allowData = Toggle("Allow sending audio (ASR) or transcripts/context (summary) to this endpoint", false);
+        panel.Children.Add(new TextBlock { Text = "Confidential meetings cannot be uploaded for transcription. JSON-only ASR uses chunk-level timestamps. Summary models are configured here; the Summary Model field above can override the model ID.", TextWrapping = TextWrapping.Wrap });
+        var connectionMessage = new TextBlock { TextWrapping = TextWrapping.Wrap }; panel.Children.Add(connectionMessage);
+        var currentConnection = "summary-api"; var loadingConnection = false;
+        HttpModelProfile Draft(string id) => connectionDrafts.GetValueOrDefault(id) ?? new() { Endpoint = id.EndsWith("-api") ? "https://api.openai.com/v1" : "http://127.0.0.1:8000/v1", Model = id.StartsWith("asr-") ? "whisper-1" : "" };
+        void SaveConnectionDraft()
+        {
+            connectionDrafts[currentConnection] = new() { Endpoint = endpointBox.Text.Trim(), Model = remoteModel.Text.Trim(), Allowed = allowData.IsChecked == true, Timestamped = timestamped.IsChecked == true };
+            if (remoteKey.Password.Length > 0) pendingKeys[currentConnection] = remoteKey.Password;
+        }
+        void LoadConnectionDraft()
+        {
+            loadingConnection = true;
+            var draft = Draft(currentConnection); endpointBox.Text = draft.Endpoint; remoteModel.Text = draft.Model;
+            allowData.IsChecked = draft.Allowed; timestamped.IsChecked = draft.Timestamped;
+            remoteKey.Password = pendingKeys.GetValueOrDefault(currentConnection) ?? "";
+            timestamped.Visibility = currentConnection.StartsWith("asr-") ? Visibility.Visible : Visibility.Collapsed;
+            loadingConnection = false;
+        }
+        endpointBox.TextChanged += (_, _) => { if (!loadingConnection) { allowData.IsChecked = false; remoteKey.Password = ""; pendingKeys.Remove(currentConnection); } };
+        connectionChoice.SelectionChanged += (_, _) => { SaveConnectionDraft(); currentConnection = connectionChoice.SelectedItem?.ToString() ?? "summary-api"; LoadConnectionDraft(); };
+        LoadConnectionDraft();
+        var loadModels = new Button { Content = "Load Models (no meeting data sent)" };
+        var availableModels = new ComboBox { Header = "Available models", HorizontalAlignment = HorizontalAlignment.Stretch };
+        availableModels.SelectionChanged += (_, _) => { if (availableModels.SelectedItem is string selectedModel) remoteModel.Text = selectedModel; };
+        loadModels.Click += async (_, _) =>
+        {
+            SaveConnectionDraft(); loadModels.IsEnabled = false;
+            try
+            {
+                var draft = connectionDrafts[currentConnection]; draft.Validate(false);
+                using var client = new HttpModelClient();
+                var key = pendingKeys.GetValueOrDefault(currentConnection) ?? AppSettings.ConnectionKey(currentConnection, draft).Read();
+                availableModels.ItemsSource = await client.ModelsAsync(draft, key); connectionMessage.Text = "Model list loaded. Save settings to keep changes.";
+            }
+            catch (Exception error) { connectionMessage.Text = error.Message; }
+            finally { loadModels.IsEnabled = true; }
+        };
+        panel.Children.Add(loadModels); panel.Children.Add(availableModels);
+        var deleteKey = new Button { Content = "Delete saved key for this URL" };
+        deleteKey.Click += (_, _) => { SaveConnectionDraft(); AppSettings.ConnectionKey(currentConnection, connectionDrafts[currentConnection]).Delete(); pendingKeys.Remove(currentConnection); remoteKey.Password = ""; connectionMessage.Text = "Saved key deleted for this URL."; }; panel.Children.Add(deleteKey);
+
+        var signin = new Button { Content = "Sign in to installed CLI…" }; signin.Click += (_, _) => { try { if (provider.SelectedItem is string p) { if (p is not ("claude" or "codex" or "agy")) { Status.Message = "Use AI Setup for browser sign-in."; return; } if (!string.IsNullOrWhiteSpace(toolPath.Text)) settings.ToolPaths[p] = toolPath.Text; else settings.ToolPaths.Remove(p); } DesktopIntegration.SignIn(provider.SelectedItem?.ToString() ?? "claude", settings); } catch (Exception ex) { Status.Message = ex.Message; } }; panel.Children.Add(signin);
         var models = new Button { Content = "Download Speech Models…" }; models.Click += async (_, _) => await RunJob(() => new ModelStore(Path.Combine(AppSettings.Support, "models")).DownloadAsync(settings.SeparateSpeakers, new Progress<string>(s => Status.Message = s)), "Speech models installed"); panel.Children.Add(models);
         var briefingMode = Choice("Audio briefing", ["off", "request", "after"], settings.BriefingMode);
         var voices = SpeechSynthesizer.AllVoices.ToArray();
@@ -607,8 +667,17 @@ public sealed partial class MainWindow : Window
         var copyReport = new Button { Content = "Copy bug report details" }; copyReport.Click += (_, _) => { var data = new Windows.ApplicationModel.DataTransfer.DataPackage(); data.SetText(report); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }; panel.Children.Add(copyReport);
         var dialog = new ContentDialog { Title = "Settings", Content = new ScrollViewer { Content = panel }, PrimaryButtonText = "Save", CloseButtonText = "Cancel", XamlRoot = Content.XamlRoot };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        settings.WorkspacePath = workspaceBox.Text; settings.SummaryProvider = provider.SelectedItem?.ToString() ?? "off"; settings.SummaryModel = model.Text; settings.SummaryLanguage = language.SelectedItem?.ToString() ?? "thai"; settings.SpeechLanguage = speech.SelectedItem?.ToString() ?? "auto"; settings.SyncMode = sync.SelectedItem?.ToString() ?? "off"; settings.SyncFolder = string.IsNullOrWhiteSpace(syncFolder.Text) ? null : syncFolder.Text;
-        settings.ProviderModels[settings.SummaryProvider] = model.Text;
+        SaveConnectionDraft();
+        try
+        {
+            foreach (var entry in connectionDrafts) _ = entry.Value.Url("models");
+            foreach (var entry in pendingKeys) AppSettings.ConnectionKey(entry.Key, connectionDrafts[entry.Key]).Save(entry.Value);
+        }
+        catch (Exception error) { Status.Message = error.Message; return; }
+        settings.HttpModels = connectionDrafts;
+        settings.TranscriptionProvider = transcriptionProvider.SelectedItem?.ToString() ?? "local";
+        settings.WorkspacePath = workspaceBox.Text; settings.SummaryProvider = provider.SelectedItem?.ToString() ?? "off"; settings.SummaryModel = string.IsNullOrWhiteSpace(model.Text) && settings.SummaryProvider is "api" or "remote" ? Draft("summary-" + settings.SummaryProvider).Model : model.Text; settings.SummaryLanguage = language.SelectedItem?.ToString() ?? "thai"; settings.SpeechLanguage = speech.SelectedItem?.ToString() ?? "auto"; settings.SyncMode = sync.SelectedItem?.ToString() ?? "off"; settings.SyncFolder = string.IsNullOrWhiteSpace(syncFolder.Text) ? null : syncFolder.Text;
+        settings.ProviderModels[settings.SummaryProvider] = settings.SummaryModel;
         if (!string.IsNullOrWhiteSpace(toolPath.Text)) settings.ToolPaths[settings.SummaryProvider] = toolPath.Text; else settings.ToolPaths.Remove(settings.SummaryProvider);
         settings.AutoSummarise = autoSummary.IsChecked == true; settings.SeparateSpeakers = separate.IsChecked == true; settings.TitleFromCalendar = calendarTitles.IsChecked == true; settings.ConfidentialExternal = external.IsChecked == true; settings.AskAnyApp = anyApp.IsChecked == true;
         settings.CheckForUpdatesAutomatically = automaticUpdates.IsChecked == true;

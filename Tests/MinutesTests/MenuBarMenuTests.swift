@@ -24,6 +24,9 @@ final class MenuBarMenuTests: XCTestCase {
         XCTAssertTrue(header.enclosingMenuItem === item)
         XCTAssertEqual(bar.menu.items.dropFirst().first?.title, "Stop Recording")
         XCTAssertEqual(bar.menu.item(withTitle: "Mute Microphone")?.state, .on)
+        XCTAssertNotNil(bar.menu.item(withTitle: "Live Assist…"))
+        bar.rebuild(recording: false, canDownloadModels: false, shortcut: .default, mode: .voice)
+        XCTAssertNil(bar.menu.item(withTitle: "Live Assist…"))
     }
 
     @MainActor

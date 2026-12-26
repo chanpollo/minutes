@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case recording, summary, storage, sync
+    case recording, summary, connections, storage, sync
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .recording: "Recording"
         case .summary: "Summary"
+        case .connections: "API & Remote"
         case .storage: "Storage"
         case .sync: "Sync"
         }
@@ -22,6 +23,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .recording: "mic"
         case .summary: "doc.text"
+        case .connections: "network"
         case .storage: "folder"
         case .sync: "arrow.triangle.2.circlepath"
         }
@@ -230,6 +232,7 @@ final class SettingsModel: ObservableObject {
             refreshModels()
         }
     }
+    @Published var transcriptionProvider = Settings.transcriptionProvider { didSet { Settings.transcriptionProvider = transcriptionProvider } }
     @Published var speechLanguage = Settings.speechLanguage { didSet { Settings.speechLanguage = speechLanguage } }
     @Published var openAtLogin = SMAppService.mainApp.status == .enabled
 
@@ -474,6 +477,10 @@ final class SettingsModel: ObservableObject {
             : EngineStatus(text: pulled == 0 ? "No models" : pulled == 1 ? "1 model" : "\(pulled) models", good: pulled > 0)
         let claudeStatus = EngineStatus(text: claudeText, good: claude == .signedIn, canSignIn: claude == .notSignedIn)
         engines = [.claude: claudeStatus, .codex: codex, .agy: agy, .ollama: ollama]
+        for provider in [SummaryModel.Provider.api, .remote] {
+            let reason = SummaryModel.unavailable(provider)
+            engines[provider] = EngineStatus(text: reason == nil ? "Configured" : "Not configured", good: reason == nil)
+        }
         if let engine = provider.engine, summaryModel.provider != engine || !(models[engine] ?? []).contains(summaryModel) {
             let chosen = SummaryModel.chosen(engine)
             if chosen != summaryModel { summaryModel = chosen }

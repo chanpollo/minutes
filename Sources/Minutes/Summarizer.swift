@@ -135,10 +135,16 @@ enum Summarizer {
     }
 
     /// The one way Minutes calls a model: no tools, no MCP, no settings files, no session kept. `cancel` stops it early.
-    static func run(model: SummaryModel, system: String, input: String, cancel: ClaudeCancel? = nil) throws -> String {
+    static func run(model: SummaryModel, system: String, input: String, cancel: ClaudeCancel? = nil, liveSchema: [String: Any]? = nil) throws -> String {
         if let reason = model.unavailable { throw SummaryError(message: reason) }
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
         switch model.provider {
+        case .chatgpt, .openrouter:
+            return try BrowserAI.run(model, system: system, input: input, cancel: cancel)
+        case .api, .remote:
+            let id = "summary-" + model.provider.rawValue
+            let profile = HTTPModelProfile.load(id)
+            return try HTTPModelClient(cancel: cancel).chat(profile, key: profile.key(id), system: system, input: input, model: model.name)
         case .claude:
             // No --bare: it skips the keychain, so the subscription login would not be used.
             let arguments = [
@@ -158,7 +164,7 @@ enum Summarizer {
             return try AgyEngine.run(model: model.name, system: system, input: input, directory: workDir,
                                      timeout: model.timeout, cancel: cancel)
         case .ollama:
-            return try OllamaEngine.run(model: model.name, system: system, input: input, timeout: model.timeout, cancel: cancel)
+            return try OllamaEngine.run(model: model.name, system: system, input: input, timeout: model.timeout, cancel: cancel, liveSchema: liveSchema)
         }
     }
 

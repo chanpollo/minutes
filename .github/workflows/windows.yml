@@ -88,6 +88,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Velopack packaging failed" }
           Move-Item windows/artifacts/updates/MinutesDesktop-win-Setup.exe windows/artifacts/updates/Minutes-win-Setup.exe
           Move-Item windows/artifacts/updates/MinutesDesktop-win-Portable.zip windows/artifacts/updates/Minutes-win-Portable.zip
+          $manifest = 'windows/artifacts/updates/assets.win.json'
+          $assets = Get-Content $manifest -Raw | ConvertFrom-Json
+          foreach ($asset in $assets) {
+            $asset.RelativeFileName = $asset.RelativeFileName -replace '^MinutesDesktop-win-(Setup\.exe|Portable\.zip)$', 'Minutes-win-$1'
+            if (!(Test-Path (Join-Path 'windows/artifacts/updates' $asset.RelativeFileName))) { throw "Missing package: $($asset.RelativeFileName)" }
+          }
+          ConvertTo-Json -InputObject $assets -Depth 8 -Compress | Set-Content $manifest -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         with:
           name: Minutes-${{ env.MINUTES_VERSION }}-windows-installer-updates

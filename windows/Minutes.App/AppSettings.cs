@@ -11,6 +11,28 @@ public sealed class AppSettings
     public string RecordMode { get; set; } = "screen";
     public string VideoQuality { get; set; } = "balanced";
     public string SpeechLanguage { get; set; } = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "th" ? "th" : "auto";
+    public string TranscriptionProvider { get; set; } = "local";
+    public Dictionary<string, HttpModelProfile> HttpModels { get; set; } = [];
+    public (HttpModelProfile Profile, string? Key) Connection(string id)
+    {
+        var profile = HttpModels.GetValueOrDefault(id) ?? new HttpModelProfile { Endpoint = id.EndsWith("-api") ? "https://api.openai.com/v1" : "http://127.0.0.1:8000/v1", Model = id.StartsWith("asr-") ? "whisper-1" : "" };
+        return (profile, ConnectionKey(id, profile).Read());
+    }
+    internal static ProtectedTokenStore ConnectionKey(string id, HttpModelProfile profile)
+    {
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(profile.Endpoint)));
+        return new ProtectedTokenStore("http-" + id + "-" + hash);
+    }
+    public static ITokenStore AccountStore(string provider) => provider is "openrouter" or "chatgpt"
+        ? new ProtectedTokenStore("signin-" + provider) : throw new ArgumentException("Unknown provider");
+    public string PersonalDictionary { get; set; } = "";
+    public string HostId { get; set; } = "urn:uuid:" + Guid.NewGuid().ToString();
+    public BrowserAI.Registration? Registration { get; set; }
+    public bool SeenChatGPTWelcome { get; set; }
+    public Dictionary<string, string[]> AccountModels { get; set; } = [];
+    public IReadOnlyList<string> Choices(string provider) => provider is "openrouter" or "chatgpt"
+        ? AccountModels.GetValueOrDefault(provider) ?? [] : ModelCatalog.Models(provider);
+    public static bool FirstLaunch => !File.Exists(FileName);
     public string SummaryProvider { get; set; } = "claude";
     public Dictionary<string, string> ProviderModels { get; set; } = [];
     public string SummaryModel { get; set; } = "sonnet";

@@ -65,11 +65,11 @@ public static class ToolProcess
 public record SummaryModel(string Provider, string Name)
 {
     public string RawValue => Provider == "claude" ? Name : Provider + ":" + Name;
-    public string Label => Provider switch { "claude" => "Claude " + System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(Name), "codex" => Name.Length == 0 ? "Codex" : Name, "agy" => Name.Length == 0 ? "Gemini" : Name, "ollama" => Name + " (Ollama)", _ => Provider };
+    public string Label => Provider switch { "claude" => "Claude " + System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(Name), "codex" => Name.Length == 0 ? "Codex" : Name, "agy" => Name.Length == 0 ? "Gemini" : Name, "ollama" => Name + " (Ollama)", "chatgpt" => Name + " (ChatGPT)", "openrouter" => Name + " (OpenRouter)", "api" => Name + " (API)", "remote" => Name + " (Remote)", _ => Provider };
     public TimeSpan Timeout => TimeSpan.FromSeconds(Provider switch { "claude" => 300, "codex" or "agy" => 600, _ => 1200 });
     public static SummaryModel Parse(string value)
     {
         if (value is "sonnet" or "opus" or "haiku") return new("claude", value);
-        var p = value.Split(':', 2); if (p.Length != 2 || p[0] is not ("codex" or "agy" or "ollama")) throw new ArgumentException("Unknown summary model"); return new(p[0], p[1]);
+        var p = value.Split(':', 2); if (p.Length != 2 || p[0] is not ("codex" or "agy" or "ollama" or "api" or "remote" or "chatgpt" or "openrouter")) throw new ArgumentException("Unknown summary model"); return new(p[0], p[1]);
     }
 }

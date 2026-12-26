@@ -3,7 +3,7 @@ import Foundation
 /// A provider and one of its models: Claude Code, Codex (ChatGPT), Gemini through Antigravity, or a local Ollama model.
 struct SummaryModel: Hashable {
     enum Provider: String, CaseIterable {
-        case claude, codex, agy, ollama
+        case claude, codex, agy, ollama, api, remote, chatgpt, openrouter
 
         var name: String {
             switch self {
@@ -11,6 +11,10 @@ struct SummaryModel: Hashable {
             case .codex: "Codex"
             case .agy: "Gemini"
             case .ollama: "Ollama"
+            case .api: "API"
+            case .remote: "Remote"
+            case .chatgpt: "ChatGPT"
+            case .openrouter: "OpenRouter"
             }
         }
     }
@@ -45,6 +49,7 @@ struct SummaryModel: Hashable {
         case .codex: name.isEmpty ? "Codex" : CodexEngine.displayName(name)
         case .agy: name.isEmpty ? "Gemini" : AgyEngine.displayName(name)
         case .ollama: name.isEmpty ? "Ollama" : "\(name) (Ollama)"
+        case .chatgpt, .openrouter, .api, .remote: "\(name) (\(provider.name))"
         }
     }
 
@@ -54,6 +59,9 @@ struct SummaryModel: Hashable {
         case .codex: "codexModel"
         case .agy: "agyModel"
         case .ollama: "ollamaModel"
+        case .api: "apiModel"
+        case .remote: "remoteModel"
+        case .chatgpt, .openrouter: provider.rawValue + "Model"
         }
     }
 
@@ -81,6 +89,8 @@ struct SummaryModel: Hashable {
 
     static func choices(_ provider: Provider) -> [SummaryModel] {
         switch provider {
+        case .chatgpt, .openrouter: BrowserAI.models(provider).map { SummaryModel(provider: provider, name: $0) }
+        case .api, .remote: [SummaryModel(provider: provider, name: HTTPModelProfile.load("summary-" + provider.rawValue).model)]
         case .claude: claudeModels.map { SummaryModel(provider: .claude, name: $0) }
         case .codex: CodexEngine.models().map { SummaryModel(provider: .codex, name: $0) }
         case .agy: AgyEngine.models().map { SummaryModel(provider: .agy, name: $0) }
@@ -96,6 +106,11 @@ struct SummaryModel: Hashable {
     /// Why this provider cannot be used now; nil when it can.
     static func unavailable(_ provider: Provider) -> String? {
         switch provider {
+        case .chatgpt, .openrouter:
+            return BrowserAI.models(provider).isEmpty ? "Open AI Setup to connect " + provider.name : nil
+        case .api, .remote:
+            do { try HTTPModelProfile.load("summary-" + provider.rawValue).validate(); return nil }
+            catch { return error.localizedDescription }
         case .claude:
             return Summarizer.claudePath() == nil ? "Claude Code CLI not found" : nil
         case .codex:
@@ -118,7 +133,7 @@ struct SummaryModel: Hashable {
         case .claude: Summarizer.claudePath().map { [$0, "auth", "login"] }
         case .codex: CodexEngine.path().map { [$0, "login"] }
         case .agy: AgyEngine.path().map { [$0] }
-        case .ollama: nil
+        case .ollama, .api, .remote, .chatgpt, .openrouter: nil
         }
     }
 
@@ -127,7 +142,7 @@ struct SummaryModel: Hashable {
         case .claude: 300
         case .codex, .agy: 600
         // A long transcript takes minutes to read on the Mac's own chip.
-        case .ollama: 1200
+        case .ollama, .api, .remote, .chatgpt, .openrouter: 1200
         }
     }
 }
@@ -482,19 +497,33 @@ enum OllamaEngine {
         return (try? send(request, cancel: nil)) != nil
     }
 
+    // Prime the chosen local model while Whisper runs. No meeting content travels in this request.
+    static func preload(_ model: String, cancel: Summarizer.ClaudeCancel) {
+        guard !model.isEmpty, !cancel.isCancelled, let endpoint = try? base(), !cancel.isCancelled else { return }
+        var request = URLRequest(url: endpoint.appendingPathComponent("api/generate"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 30
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": model, "stream": false, "keep_alive": "2m", "options": ["num_ctx": 8192]
+        ])
+        _ = try? send(request, cancel: cancel)
+    }
+
     static func run(model: String, system: String, input: String, timeout: TimeInterval,
-                    cancel: Summarizer.ClaudeCancel?) throws -> String {
+                    cancel: Summarizer.ClaudeCancel?, liveSchema: [String: Any]? = nil) throws -> String {
         guard !model.isEmpty else { throw SummaryError(message: "No Ollama model chosen") }
         let base = try base()
         let limit = contextLength(base, model: model)
         // Ollama cuts a prompt that does not fit its window without a word, so size the window to the text.
         let needed = (system.unicodeScalars.count + input.unicodeScalars.count) / 2 + 4096
         let window = min(limit, max(8192, (needed + 4095) / 4096 * 4096))
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model, "stream": false, "keep_alive": "2m",
-            "options": ["num_ctx": window, "temperature": 0.2],
+            "options": ["num_ctx": window, "temperature": liveSchema != nil ? 0.0 : 0.2],
             "messages": [["role": "system", "content": system], ["role": "user", "content": input]],
         ]
+        if let liveSchema { body["format"] = liveSchema }
         var request = URLRequest(url: base.appendingPathComponent("api/chat"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -8,6 +8,8 @@ namespace Minutes.App;
 
 public sealed class AudioRecorder : IDisposable
 {
+    public sealed record LiveSource(string File, long HeaderBytes, WaveFormat Format, string Speaker);
+    public LiveSource[] Sources() => new[] { mic?.Live, others?.Live }.OfType<LiveSource>().ToArray();
     private sealed class Track : IDisposable
     {
         private readonly IWaveIn capture;
@@ -18,9 +20,14 @@ public sealed class AudioRecorder : IDisposable
         private bool muted;
         private bool disposed;
         public string RawFile { get; }
+        public LiveSource Live { get; }
         public Track(IWaveIn capture, string rawFile, Stopwatch clock)
         {
-            this.capture = capture; this.clock = clock; RawFile = rawFile; writer = new(rawFile, capture.WaveFormat);
+            this.capture = capture; this.clock = clock; RawFile = rawFile;
+            var output = new FileStream(rawFile, FileMode.Create, FileAccess.Write, FileShare.Read);
+            try { writer = new WaveFileWriter(output, capture.WaveFormat); }
+            catch { output.Dispose(); throw; }
+            Live = new(rawFile, output.Position, capture.WaveFormat, Path.GetFileName(rawFile).StartsWith("me.") ? "Mic" : "Others");
             capture.DataAvailable += OnData; capture.RecordingStopped += (_, e) => { if (e.Exception != null) stopped.TrySetException(e.Exception); else stopped.TrySetResult(); };
         }
         public void Start() => capture.StartRecording();

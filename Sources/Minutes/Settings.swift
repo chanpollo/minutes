@@ -63,10 +63,15 @@ enum Settings {
         preferred.contains { Locale(identifier: $0).language.languageCode?.identifier == "th" } ? .thai : .detect
     }
 
+    static var transcriptionProvider: String {
+        get { string("transcriptionProvider", "local") }
+        set { defaults.set(newValue, forKey: "transcriptionProvider") }
+    }
+
     // MARK: Summary
 
     enum SummaryProvider: String, CaseIterable {
-        case claude, codex, agy, ollama, off
+        case claude, codex, agy, ollama, api, remote, chatgpt, openrouter, off
 
         init(_ engine: SummaryModel.Provider) {
             switch engine {
@@ -74,6 +79,10 @@ enum Settings {
             case .codex: self = .codex
             case .agy: self = .agy
             case .ollama: self = .ollama
+            case .api: self = .api
+            case .remote: self = .remote
+            case .chatgpt: self = .chatgpt
+            case .openrouter: self = .openrouter
             }
         }
 
@@ -83,6 +92,10 @@ enum Settings {
             case .codex: .codex
             case .agy: .agy
             case .ollama: .ollama
+            case .api: .api
+            case .remote: .remote
+            case .chatgpt: .chatgpt
+            case .openrouter: .openrouter
             case .off: nil
             }
         }

@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let monitor = MicMonitor()
 
+    private let liveAssist = LiveAssistWindow()
     private var recording: Recording?
     private var transcribing = 0
     private var summarising = 0
@@ -37,10 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Settings.migrateRecordScreen()
         // Re-run with… lists Gemini models from this cache.
         AgyEngine.refreshModels {}
-        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        let offerSetup = AISetupWindow.shouldOffer
+        AISetupWindow.shared.recording = { [weak self] in self?.recording != nil }
+        AISetupWindow.shared.openLibrary = { [weak self] in self?.openNotes() }
+        if !offerSetup { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
         // Voice never records the screen, so it does not ask for it.
-        if Settings.recordMode == .screen && !ScreenRecorder.hasPermission() { ScreenRecorder.requestPermission() }
-        if (Settings.titleFromCalendar || Settings.confidentialExternal) && CalendarTitle.status == .notDetermined {
+        if !offerSetup && Settings.recordMode == .screen && !ScreenRecorder.hasPermission() { ScreenRecorder.requestPermission() }
+        if !offerSetup && (Settings.titleFromCalendar || Settings.confidentialExternal) && CalendarTitle.status == .notDetermined {
             CalendarTitle.requestAccess()
         }
         monitor.onChange = { [weak self] users in self?.micUsersChanged(users) }
@@ -48,7 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Asked for from the notes window on one meeting, so a confidential mark does not stop it.
         NotesWindowController.shared.onSummarise = { [weak self] id, model in self?.summarise(id, model: model, force: true) }
-        NotesWindowController.shared.onChanged = { id in Sync.shared.enqueue(meetingID: id) }
+        NotesWindowController.shared.onChanged = { [weak self] id in
+            if let self, self.recording?.id == id { self.liveAssist.closeIfPrivate() }
+            Sync.shared.enqueue(meetingID: id)
+        }
         NotesWindowController.shared.onRecord = { [weak self] entry in self?.toggleRecording(entry) }
         NotesWindowController.shared.onStop = { [weak self] in self?.stopRecording() }
         Hotkey.shared.onPress = { [weak self] in self?.toggleRecording(.shortcut) }
@@ -65,7 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             about: { VersionsWindowController.shared.show() },
             downloadModels: { ModelStore.shared.start() },
             playBriefing: { BriefingCenter.shared.playLatest() },
-            mute: { [weak self] in self?.toggleMute() })
+            mute: { [weak self] in self?.toggleMute() },
+            live: { [weak self] in
+                guard let self, let recording = self.recording else { return }
+                self.liveAssist.show(recording)
+            })
         MicMute.shared.onToggle = { [weak self] in self?.toggleMute() }
         BriefingCenter.shared.onChange = { [weak self] in self?.refreshMenu() }
         BriefingCenter.shared.onMade = { id in Sync.shared.enqueue(meetingID: id) }
@@ -88,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SettingsWindowController.shared.refresh()
         }
         ModelStore.shared.start()
+        if offerSetup { AISetupWindow.shared.show(first: true) }
         recoverStaged()
         resumeTranscripts()
         Sync.shared.start()
@@ -116,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        liveAssist.close()
         glyph.stop()
         OllamaEngine.stop()
         FrameExtractor.shared.cancelAll()
@@ -302,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePrompt()
         var started: Recording?
         do {
+            MainActor.assumeIsolated { AISetupWindow.shared.stopTest() }
             let recording = try Recording(
                 appName: app, bundleID: bundleID, title: title, attendees: event?.attendees, autoStop: autoStop,
                 mode: mode, note: note)
@@ -318,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.recording = recording
             pushLive()
             detector.recordingStarted()
+            liveAssist.show(recording, automatic: true)
         } catch {
             if let started { try? FileManager.default.removeItem(at: started.folder) }
             showAlert("Could not start recording", error)
@@ -381,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     title.isEmpty ? "Meeting" : title, attendees: event?.attendees,
                     confidential: confidential ? true : (markedConfidential ? false : nil))
                 markedConfidential = confidential
+                if confidential { self.liveAssist.close() }
             } catch {
                 NSLog("Minutes: retitle failed: %@", error.localizedDescription)
             }
@@ -446,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let finished = recording else { return }
         if recordingCard != nil { pendingTitle?() }
         pendingTitle = nil
+        liveAssist.close()
         recording = nil
         enqueue(LiveMeeting(
             id: finished.id, title: finished.title, app: finished.appName, startedAt: finished.startedAt, phase: .queued,
@@ -473,6 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         // The recording may have stopped by itself while the alert was up.
         guard alert.runModal() == .alertFirstButtonReturn, let discarded = recording else { return }
+        liveAssist.close()
         recording = nil
         pushLive()
         closeStopPrompt()
@@ -602,7 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
 
-            ModelStore.shared.waitForTranscriptionModels()
+            if Settings.transcriptionProvider == "local" { ModelStore.shared.waitForTranscriptionModels() }
             let meta = Workspace.readMeta(folder)
             DispatchQueue.main.async { self?.transcriptionStarted(meta) }
             let result = Result {
