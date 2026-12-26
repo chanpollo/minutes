@@ -6,6 +6,8 @@ struct SetupView: View {
     @ObservedObject var state: SetupState
     let first: Bool
     @AppStorage("personalDictionary") private var terms = ""
+    @AppStorage("memoryFolder") private var memoryFolder = ""
+    @AppStorage("memoryExport") private var memoryExport = false
     @State private var consent = false
     @State private var automatic = Settings.autoSummarise
     @State private var speech = ""
@@ -43,6 +45,8 @@ struct SetupView: View {
                     }
                     Divider()
                     recording
+                    Divider()
+                    memorySettings
                     Divider()
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Personal dictionary").font(.headline)
@@ -86,6 +90,35 @@ struct SetupView: View {
         .alert("Your ChatGPT plan is connected", isPresented: $state.welcome) {
             Button("Continue") { UserDefaults.standard.set(true, forKey: "chatGPTWelcome") }
         } message: { Text("Eligible requests use your ChatGPT plan or credits. Manage usage in ChatGPT settings.") }
+    }
+
+    private var memorySettings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Memory · Markdown & Obsidian").font(.headline)
+            Text("Choose a folder with Markdown notes. In Live Assist, pick a note or a previous summary to share for one call.")
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Choose folder…") {
+                    let picker = NSOpenPanel()
+                    picker.canChooseDirectories = true
+                    picker.canChooseFiles = false
+                    picker.canCreateDirectories = true
+                    if picker.runModal() == .OK, let path = picker.url?.path, path != memoryFolder {
+                        memoryExport = false
+                        memoryFolder = path
+                    }
+                }
+                if !memoryFolder.isEmpty {
+                    Text(memoryFolder).lineLimit(1).truncationMode(.middle).help(memoryFolder)
+                    Button("Disconnect") { memoryExport = false; memoryFolder = "" }
+                }
+            }
+            if !memoryFolder.isEmpty {
+                Toggle("Automatically save non-confidential summaries here", isOn: $memoryExport)
+                Text("One Markdown file per meeting. Synced folders may share it. Disconnecting leaves existing copies in place.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 
     private func finish() {

@@ -9,6 +9,10 @@
           <ComboBox x:Name="Role" HorizontalAlignment="Stretch" AutomationProperties.Name="My role"/>
           <TextBlock x:Name="RoleHelp" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBox x:Name="ReferenceNotes" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="2000" MaxHeight="82"/>
+          <StackPanel x:Name="MemoryPanel" Visibility="Collapsed" Spacing="3">
+            <ComboBox x:Name="MemoryPicker" Header="Memory" HorizontalAlignment="Stretch" IsEnabled="False"/>
+            <TextBlock x:Name="MemoryHint" Text="Loading memory list…" TextWrapping="Wrap" Opacity="0.8"/>
+          </StackPanel>
           <TextBlock x:Name="Notice" TextWrapping="Wrap"/>
           <TextBlock TextWrapping="Wrap" Opacity="0.8" Text="Screen sharing may show your drafts."/>
         </StackPanel>

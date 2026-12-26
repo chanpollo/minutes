@@ -26,8 +26,24 @@ final class LiveRoleSmokeTests: XCTestCase {
             let value = try XCTUnwrap(LiveAssist.update(context: context, from: 0, to: 60, previous: "", mode: mode, reference: reference, cancel: .init()))
             print("Synthetic role", mode, value)
             XCTAssertFalse(value.reply.isEmpty)
-            if mode == .presentation { XCTAssertTrue(value.reply.contains("850")) }
-            else {
+            if mode == .presentation {
+                XCTAssertTrue(value.reply.contains("850"))
+                let prior = folder.appendingPathComponent("previous")
+                let vault = folder.appendingPathComponent("vault")
+                for url in [prior, vault] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false) }
+                let meta = MeetingMeta(id: UUID().uuidString, title: "Load test", startedAt: Date(), endedAt: Date())
+                try Workspace.writeMeta(meta, to: prior)
+                let notes = prior.appendingPathComponent("summary.md")
+                try "The new system supports 735 requests per second.".write(to: notes, atomically: true, encoding: .utf8)
+                try MeetingMemory.save(notes, id: meta.id, destination: vault.path)
+                let files = try MeetingMemory.sources(vault.path, excluding: "fixture") { [(prior, meta)] }
+                let memory = try XCTUnwrap(files.first).load()
+                let recalled = try XCTUnwrap(LiveAssist.update(context: context, from: 0, to: 60, previous: "",
+                    mode: mode, memory: memory, cancel: .init()))
+                print("Synthetic memory", recalled)
+                XCTAssertTrue(recalled.reply.contains("735"))
+                XCTAssertFalse(recalled.summary.contains("735"))
+            } else {
                 XCTAssertTrue(LiveUpdate.isQuestion(value.reply))
                 XCTAssertLessThanOrEqual(value.reply.filter { $0 == "?" }.count, 1)
             }

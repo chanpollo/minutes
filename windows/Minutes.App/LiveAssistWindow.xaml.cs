@@ -11,7 +11,12 @@ public sealed partial class LiveAssistWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
 
-    internal LiveAssistWindow(string provider, Action start, Func<string, Task> suggest)
+    internal string Memory { get; private set; } = "";
+    internal string MemoryFolder { get; }
+    internal MeetingMemory.Source? SelectedMemory { get; private set; }
+    private IReadOnlyList<MeetingMemory.Source> sources = [];
+
+    internal LiveAssistWindow(string provider, Action start, Func<string, Task> suggest, string memoryFolder, Workspace workspace, string current)
     {
         InitializeComponent();
         Title = "Minutes · Live Assist";
@@ -20,8 +25,35 @@ public sealed partial class LiveAssistWindow : Window
         Role.SelectedIndex = 0;
         UpdateMode();
         Role.SelectionChanged += (_, _) => { UpdateMode(); ResizePanel(false); };
-        StartButton.Click += (_, _) => start();
+        MemoryFolder = memoryFolder;
+        if (memoryFolder.Length > 0)
+        {
+            MemoryPanel.Visibility = Visibility.Visible;
+            Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(MemoryPicker, memoryFolder);
+            _ = ListMemoryAsync(workspace, current);
+        }
+        StartButton.Click += (_, _) =>
+        {
+            SelectedMemory = MemoryPicker.SelectedIndex > 0 ? sources[MemoryPicker.SelectedIndex - 1] : null;
+            try { Memory = SelectedMemory?.Load() ?? ""; }
+            catch { Notice.Text = "Cannot read the selected note. Choose another or turn Memory off."; return; }
+            start();
+        };
         LiveRefresh.Click += async (_, _) => await suggest(LiveAsk.Text.Trim());
+    }
+
+    private async Task ListMemoryAsync(Workspace workspace, string current)
+    {
+        try
+        {
+            sources = await Task.Run(() => MeetingMemory.Sources(MemoryFolder, current, workspace));
+            MemoryPicker.ItemsSource = sources.Select(s => s.Label).Prepend("Off").ToArray();
+            MemoryPicker.SelectedIndex = 0;
+            MemoryPicker.IsEnabled = sources.Count > 0;
+            MemoryHint.Text = sources.Count == 0 ? "No available .md notes in this folder."
+                : "Share up to 2,000 characters with this model.";
+        }
+        catch { MemoryHint.Text = "Check the folder in AI Setup."; }
     }
 
     internal LiveMode Mode => (LiveMode)Role.SelectedIndex;
@@ -58,7 +90,7 @@ public sealed partial class LiveAssistWindow : Window
         var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
         int Pixels(int dips) => (int)Math.Round(dips * scale);
         var width = Math.Min(area.Width, Pixels(expanded ? 430 : 400));
-        var height = Math.Min(area.Height, Pixels(expanded ? 540 : Mode == LiveMode.Meeting ? 344 : 474));
+        var height = Math.Min(area.Height, Pixels(expanded ? 540 : (Mode == LiveMode.Meeting ? 344 : 474) + (MemoryFolder.Length > 0 ? 98 : 0)));
         var right = AppWindow.IsVisible ? AppWindow.Position.X + AppWindow.Size.Width : area.X + area.Width - Pixels(18);
         var bottom = AppWindow.IsVisible ? AppWindow.Position.Y + AppWindow.Size.Height : area.Y + area.Height - Pixels(18);
         AppWindow.MoveAndResize(new RectInt32(
@@ -72,6 +104,7 @@ public sealed partial class LiveAssistWindow : Window
         Invitation.Visibility = Visibility.Collapsed;
         LiveRail.Visibility = Visibility.Visible;
         LiveStatus.Text = Provider.Text;
+        if (Memory.Length > 0) RoleTitle.Text += " · Memory on";
     }
 
     internal bool Ready { get => LiveRefresh.IsEnabled; set => LiveRefresh.IsEnabled = value; }

@@ -339,14 +339,16 @@ public sealed partial class MainWindow : Window
         {
             liveJobs[id] = "Transcribing"; Refresh();
             await new TranscriptionService(settings).TranscribeAsync(folder, new Progress<string>(s => { if (!recorder.IsRecording) Status.Message = s; }));
+            var memoryFailed = false;
             if (settings.AutoSummarise && Workspace.ReadMeta(folder)?.Confidential != true && settings.SummaryProvider != "off")
             {
-                liveJobs[id] = "Summarising"; Refresh(); await SummarizeMeetingAsync(folder); folder = workspace.Find(id)?.Folder ?? folder;
+                liveJobs[id] = "Summarising"; Refresh(); memoryFailed = !await SummarizeMeetingAsync(folder); folder = workspace.Find(id)?.Folder ?? folder;
                 if (settings.BriefingMode == "after") await new BriefingService(settings, summaries).MakeAsync(folder, false);
             }
             await SyncMeetingAsync(new(folder, Workspace.ReadMeta(folder)!));
             if (selected?.Meta.Id == id && !recorder.IsRecording) Show(new(folder, Workspace.ReadMeta(folder)!));
             if (!recorder.IsRecording) { Status.Message = videoFailure == null ? "Transcript ready" : "Transcript ready · video unavailable: " + videoFailure; Status.Severity = videoFailure == null ? InfoBarSeverity.Success : InfoBarSeverity.Warning; }
+            if (memoryFailed && !recorder.IsRecording) MemoryWarning();
         }
         catch (Exception ex) { Status.Message = ex.Message; Status.Severity = InfoBarSeverity.Error; }
         finally { liveJobs.Remove(id); jobs.Release(); Refresh(); }
@@ -357,18 +359,30 @@ public sealed partial class MainWindow : Window
     {
         if (selected == null) return; var meeting = selected; await RunJob(async () => { await new TranscriptionService(settings).TranscribeAsync(meeting.Folder, new Progress<string>(s => Status.Message = s)); Show(new(meeting.Folder, Workspace.ReadMeta(meeting.Folder)!)); }, "Transcript ready");
     }
-    private async Task<string> SummarizeMeetingAsync(string folder, bool force = false)
+    private void MemoryWarning()
     {
+        Status.Message = "Summary ready · Memory export failed. Check the folder in AI Setup.";
+        Status.Severity = InfoBarSeverity.Warning;
+    }
+
+    private async Task<bool> SummarizeMeetingAsync(string folder, bool force = false)
+    {
+        var destination = settings.MemoryExport ? settings.MemoryFolder : "";
         var meta = Workspace.ReadMeta(folder) ?? throw new IOException("Meeting metadata missing");
         if (settings.SummaryPictures && File.Exists(Path.Combine(folder, "meeting.mp4")) && !File.Exists(Path.Combine(folder, "frames", "frames.json"))) await FrameExtractor.ExtractAsync(folder, new Progress<string>(s => Status.Message = s));
         var calendar = settings.TitleFromCalendar ? OutlookCalendar.Current(meta.BundleID, meta.RecordMode == "voice", meta.StartedAt) : [];
-        return await summaries.SummarizeAsync(folder, CurrentModel(), settings.SummaryLanguage, settings.SummaryProvider == "off", force, workspace: workspace, calendar: calendar, confidentialExternal: settings.ConfidentialExternal);
+        var summary = await summaries.SummarizeAsync(folder, CurrentModel(), settings.SummaryLanguage, settings.SummaryProvider == "off", force, workspace: workspace, calendar: calendar, confidentialExternal: settings.ConfidentialExternal);
+        if (destination.Length == 0 || !settings.MemoryExport || destination != settings.MemoryFolder) return true;
+        try { await Task.Run(() => MeetingMemory.Save(summary, meta.Id, destination)); return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
     }
     private async void Summarise_Click(object sender, RoutedEventArgs e)
     {
         if (selected == null) return; var meeting = selected; var force = false;
         if (meeting.Meta.Confidential == true) { force = await Confirm("Send this confidential meeting?", "The transcript and frame text will be sent to the selected summary provider for this request.", "Send for summary"); if (!force) return; }
-        await RunJob(async () => { Status.Message = "Summarising…"; var summary = await SummarizeMeetingAsync(meeting.Folder, force); meeting = workspace.Find(meeting.Meta.Id) ?? meeting; Show(new(meeting.Folder, Workspace.ReadMeta(meeting.Folder)!)); if (settings.BriefingMode == "after") await new BriefingService(settings, summaries).MakeAsync(meeting.Folder, false); await SyncMeetingAsync(selected!); }, "Summary ready");
+        var memoryFailed = false;
+        await RunJob(async () => { Status.Message = "Summarising…"; memoryFailed = !await SummarizeMeetingAsync(meeting.Folder, force); meeting = workspace.Find(meeting.Meta.Id) ?? meeting; Show(new(meeting.Folder, Workspace.ReadMeta(meeting.Folder)!)); if (settings.BriefingMode == "after") await new BriefingService(settings, summaries).MakeAsync(meeting.Folder, false); await SyncMeetingAsync(selected!); }, "Summary ready");
+        if (memoryFailed && Status.Severity != InfoBarSeverity.Error) MemoryWarning();
     }
     private async void Comment_Click(object sender, RoutedEventArgs e)
     {

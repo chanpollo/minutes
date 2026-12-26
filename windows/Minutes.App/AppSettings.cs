@@ -25,6 +25,8 @@ public sealed class AppSettings
     }
     public static ITokenStore AccountStore(string provider) => provider is "openrouter" or "chatgpt"
         ? new ProtectedTokenStore("signin-" + provider) : throw new ArgumentException("Unknown provider");
+    public string MemoryFolder { get; set; } = "";
+    public bool MemoryExport { get; set; }
     public string PersonalDictionary { get; set; } = "";
     public string HostId { get; set; } = "urn:uuid:" + Guid.NewGuid().ToString();
     public BrowserAI.Registration? Registration { get; set; }

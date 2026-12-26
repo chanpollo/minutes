@@ -32,7 +32,7 @@ final class LiveAssistWindow: NSObject, NSWindowDelegate {
             self?.close()
             Task { @MainActor in AISetupWindow.shared.show() }
         }, dismiss: { [weak self] in self?.close() }, resize: { [weak self] in self?.resizePanel() }))
-        panel.setContentSize(NSSize(width: 400, height: 246))
+        panel.setContentSize(NSSize(width: 400, height: state.memoryFolder.isEmpty ? 246 : 310))
         window = panel
         model = state
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -57,7 +57,7 @@ final class LiveAssistWindow: NSObject, NSWindowDelegate {
     private func resizePanel() {
         guard let panel = window, let model else { return }
         let old = panel.frame
-        let height: CGFloat = model.enabled ? 470 : model.mode == .meeting ? 246 : 338
+        let height: CGFloat = model.enabled ? 470 : (model.mode == .meeting ? 246 : 338) + (model.memoryFolder.isEmpty ? 0 : 64)
         panel.setContentSize(NSSize(width: max(model.enabled ? 420 : 400, old.width), height: height))
         var frame = panel.frame
         frame.origin = NSPoint(x: old.maxX - frame.width, y: old.minY)
@@ -81,6 +81,25 @@ private final class LiveAssistModel: ObservableObject {
     let context: LiveAssist.Context
     let origin: Date
     @Published var mode: LiveMode = .meeting
+    let memoryFolder = MeetingMemory.path
+    @Published var sources = [MeetingMemory.Source]()
+    @Published var selectedMemory: MeetingMemory.Source?
+    @Published var memoryHint = "Loading memory list…"
+
+    func listMemory() async {
+        guard !memoryFolder.isEmpty, memoryFolder == MeetingMemory.path else { return }
+        let files = await Task.detached(priority: .utility) { [memoryFolder, context] in
+            try? MeetingMemory.sources(memoryFolder, excluding: context.id)
+        }.value
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+            sources = files ?? []
+            memoryHint = files == nil ? "Check the folder in AI Setup." : sources.isEmpty
+                ? "No available .md notes in this folder."
+                : "Share up to 2,000 characters with this model."
+        }
+    }
+    private var memory = ""
     @Published var reference = ""
     @Published var output: LiveUpdate?
     @Published var enabled = false
@@ -101,6 +120,14 @@ private final class LiveAssistModel: ObservableObject {
         guard Settings.summaryProvider != .off else { status = "Choose a provider in AI Setup, then reopen Live Assist."; return }
         do { try context.validate() }
         catch { status = error.localizedDescription; return }
+        if let selectedMemory {
+            guard memoryFolder == MeetingMemory.path,
+                  let text = try? selectedMemory.load(), !text.isEmpty else {
+                status = "Cannot read the selected note. Choose another or turn Memory off."
+                return
+            }
+            memory = text
+        }
         enabled = true
         refresh()
     }
@@ -113,6 +140,8 @@ private final class LiveAssistModel: ObservableObject {
         request = nil
         output = nil
         reference = ""
+        memory = ""
+        selectedMemory = nil
         question = ""
         cursor = 0
         lastTime = nil
@@ -124,6 +153,11 @@ private final class LiveAssistModel: ObservableObject {
 
     func refresh(manual: String = "", immediate: Bool = false) {
         guard enabled, !busy else { return }
+        if let selectedMemory, memoryFolder != MeetingMemory.path || !selectedMemory.available {
+            stop()
+            status = "Memory changed. Reopen Live Assist."
+            return
+        }
         timer?.invalidate()
         let end = max(0, Date().timeIntervalSince(origin) - 0.4)
         guard end - cursor >= 2 || !manual.isEmpty || (immediate && end >= 1) else {
@@ -137,8 +171,8 @@ private final class LiveAssistModel: ObservableObject {
         busy = true
         status = "Listening and updating…"
         let notes = output?.summary ?? ""
-        DispatchQueue.global(qos: .utility).async { [weak self, context, mode, reference] in
-            let result = Result { try LiveAssist.update(context: context, from: from, to: end, previous: notes, manual: manual, mode: mode, reference: reference, cancel: cancel) }
+        DispatchQueue.global(qos: .utility).async { [weak self, context, mode, reference, memory, selectedMemory, memoryFolder] in
+            let result = Result { try LiveAssist.update(context: context, from: from, to: end, previous: notes, manual: manual, mode: mode, reference: reference, memory: memory, source: selectedMemory, memoryFolder: memoryFolder, cancel: cancel) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.request === cancel, !cancel.isCancelled else { return }
                 self.busy = false
@@ -192,6 +226,17 @@ private struct LiveAssistView: View {
             Text(Settings.summaryProvider == .off ? "Choose a provider in AI Setup" : model.context.model.label)
                 .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
             if !model.enabled {
+                if !model.memoryFolder.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Picker("Memory", selection: $model.selectedMemory) {
+                            Text("Off").tag(nil as MeetingMemory.Source?)
+                            ForEach(model.sources, id: \.self) { source in
+                                Text(source.label).tag(Optional(source))
+                            }
+                        }.disabled(model.sources.isEmpty).help(model.memoryFolder)
+                        Text(model.memoryHint).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Picker("My role", selection: $model.mode) {
                     ForEach(LiveMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
                 }.labelsHidden().pickerStyle(.segmented)
@@ -219,7 +264,7 @@ private struct LiveAssistView: View {
                         Text(update.reply.isEmpty ? "No draft yet. Type a question below." : update.reply)
                             .textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                        Label("Live summary", systemImage: "list.bullet").font(.headline)
+                        Label(model.selectedMemory != nil ? "Live summary · Memory on" : "Live summary", systemImage: "list.bullet").font(.headline)
                         Text(update.summary).textSelection(.enabled)
                     } else if !model.enabled {
                         Text("Starting shares recent transcript text and notes with this model. Checks resume \(Int(model.mode.interval))s after each reply. Fees may apply.")
@@ -252,6 +297,6 @@ private struct LiveAssistView: View {
                     }.buttonStyle(.borderedProminent).disabled(Settings.summaryProvider == .off)
                 }
             }
-        }.padding(16).frame(minWidth: 385, minHeight: model.enabled ? 360 : model.mode == .meeting ? 238 : 330)
+        }.task { await model.listMemory() }.padding(16).frame(minWidth: 385, minHeight: model.enabled ? 360 : model.mode == .meeting ? 238 : 330)
     }
 }

@@ -1,4 +1,4 @@
-# Minutes 1.3.0 · AI Setup and Live Assist
+# Minutes 1.4.0 · AI Setup and Live Assist
 
 ## Your first recording
 
@@ -16,6 +16,8 @@
 - **API or Remote** uses [separate connection settings](HTTP_MODELS.md) for transcription and summaries. Browser sign-in does not configure audio uploads.
 
 Use **Copy link** if a browser fails to open. Keep authorization codes private. Minutes stores browser credentials in macOS Keychain or Windows user-scoped DPAPI storage. **Disconnect** removes local access. Review grants and revoke keys in your provider account if needed.
+
+Use [a Markdown or Obsidian folder](MEMORY.md) to export summaries and bring a previous discussion into Live Assist.
 
 ## Get help during a call
 

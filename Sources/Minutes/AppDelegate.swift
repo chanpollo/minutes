@@ -747,13 +747,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotesWindowController.shared.setBusy(id, true)
         refreshMenu()
 
+        let destination = MeetingMemory.exportPath
         summaryQueue.async { [weak self] in
             // Looked up again here: the meeting may have been renamed while waiting.
             let result = Result { () throws -> URL in
                 guard let folder = Workspace.folder(id: id) else { throw CocoaError(.fileNoSuchFile) }
                 return try Summarizer.summarize(folder: folder, model: model, force: force)
             }
-            if case .success = result { Sync.shared.enqueue(meetingID: id) }
+            let memoryFailed: Bool
+            if case .success(let file) = result {
+                Sync.shared.enqueue(meetingID: id)
+                do {
+                    if !destination.isEmpty, destination == MeetingMemory.exportPath {
+                        try MeetingMemory.save(file, id: id, destination: destination)
+                    }
+                    memoryFailed = false
+                } catch { memoryFailed = true }
+            } else { memoryFailed = false }
             let title = Workspace.folder(id: id).flatMap(Workspace.readMeta)?.title ?? "Meeting"
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -762,12 +772,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.summarisingTitles[id] = nil
                 NotesWindowController.shared.setBusy(id, false)
                 self.refreshMenu()
-                self.summarised(result, id: id, title: title, model: model, force: force)
+                self.summarised(result, id: id, title: title, model: model, force: force, memoryFailed: memoryFailed)
             }
         }
     }
 
-    private func summarised(_ result: Result<URL, Error>, id: String, title: String, model: SummaryModel, force: Bool) {
+    private func summarised(_ result: Result<URL, Error>, id: String, title: String, model: SummaryModel, force: Bool, memoryFailed: Bool) {
         let panel: PromptPanel
         let open: (String, () -> Void) = ("Open", { NotesWindowController.shared.show(meetingID: id) })
         switch result {
@@ -783,7 +793,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var card: BriefingCard?
             let listen: [(String, () -> Void)] = briefings.mode == .off ? [] : [("Listen", { card?.pressed() })]
             panel = PromptPanel(
-                icon: .summary, title: "Summary ready", message: "\(title) · \(counts)", detail: digest.firstAction,
+                icon: .summary, title: memoryFailed ? "Summary ready · Memory export failed" : "Summary ready", message: "\(title) · \(counts)", detail: digest.firstAction,
                 detailLines: 2,
                 buttons: [open] + listen + [
                     ("Copy", {

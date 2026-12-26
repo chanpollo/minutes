@@ -303,9 +303,35 @@ public sealed partial class MainWindow
             panel.Children.Add(micStatus);
             panel.Children.Add(vocabulary);
             Label("Separate terms with commas. Local Whisper uses the first 400 bytes as spelling hints.");
+            Label("Memory · Markdown & Obsidian");
+            Label("Choose a folder with Markdown notes. In Live Assist, pick a note or a previous summary to share for one call.");
+            var memory = Label(settings.MemoryFolder);
+            var export = new CheckBox { Content = "Automatically save non-confidential summaries here", IsChecked = settings.MemoryExport, IsEnabled = memory.Text.Length > 0 };
+            void SetFolder(string path)
+            {
+                if (memory.Text != path) export.IsChecked = false;
+                memory.Text = path;
+                export.IsEnabled = path.Length > 0;
+            }
+            ActionButton(panel, "Choose folder…", async (_, _) =>
+            {
+                try
+                {
+                    var picker = new Windows.Storage.Pickers.FolderPicker();
+                    picker.FileTypeFilter.Add("*");
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+                    if (await picker.PickSingleFolderAsync() is { } folder) SetFolder(folder.Path);
+                }
+                catch { feedback.Text = "Unable to select the memory folder."; }
+            });
+            ActionButton(panel, "Disconnect", (_, _) => SetFolder(""));
+            panel.Children.Add(export);
+            Label("One Markdown file per meeting. Synced folders may share it. Disconnecting leaves existing copies in place.");
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Primary)
             {
+                settings.MemoryFolder = memory.Text;
+                settings.MemoryExport = export.IsEnabled && export.IsChecked == true;
                 settings.PersonalDictionary = vocabulary.Text;
                 settings.AutoSummarise = automatic.IsChecked == true && settings.SummaryProvider != "off";
             }

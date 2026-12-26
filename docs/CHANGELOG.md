@@ -2,6 +2,11 @@
 
 Newest first. One heading per build: `## <version> (<build>) — <date>`. build.sh copies this file into the app; About Minutes reads it.
 
+## 1.4.0 (30) — 2026-12-27
+- Choose a Markdown folder or an Obsidian vault subfolder in AI Setup. Turn on automatic export to save a separate file for each new non-confidential summary.
+- Pick a note or a previous meeting in Live Assist to help answer questions. Memory starts off for every call. The selected model receives up to 2,000 characters from the chosen file.
+- Previously exported summaries stop appearing in Live Assist if the original meeting becomes confidential or is deleted. Existing copies stay in your notes folder.
+
 ## 1.3.0 (29) — 2026-12-26
 - Start with AI Setup. Connect an eligible ChatGPT plan in your browser, paste a one-time OpenRouter code, use installed tools or choose transcript only.
 - A floating Live Assist window appears when recording starts. Choose Start Live Assist to see a running summary and a suggested reply. Type your own question or use the latest speech. Nothing is posted to the call.

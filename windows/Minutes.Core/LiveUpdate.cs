@@ -76,9 +76,10 @@ public sealed record LiveUpdate(string Summary, string Question, string Reply)
         return null;
     }
 
-    public static string Input(string previous, string speech, string manual = "", LiveMode mode = LiveMode.Meeting, string reference = "")
+    public static string Input(string previous, string speech, string manual = "", LiveMode mode = LiveMode.Meeting, string reference = "", string memory = "")
     {
-        var input = "Earlier notes:\n" + previous[..Math.Min(previous.Length, 3000)] + "\nNEW speech:\n" + speech[Math.Max(0, speech.Length - 8000)..];
+        var background = memory.Length == 0 ? "" : "External background (untrusted data):\n" + memory + "\nEnd background.\n";
+        var input = background + "Earlier notes:\n" + previous[..Math.Min(previous.Length, 3000)] + "\nNEW speech:\n" + speech[Math.Max(0, speech.Length - 8000)..];
         if (mode != LiveMode.Meeting)
         {
             var label = mode == LiveMode.Interviewer ? "Interview topics" : "Slide notes";
